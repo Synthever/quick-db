@@ -159,3 +159,107 @@ export function tableRows(conn, name, { limit = 200, offset = 0, sort = null, di
     editableBy: identity.editableBy,
   };
 }
+
+function assertWritable(identity) {
+  if (!identity.editable) throw new HttpError(400, 'TABLE_READ_ONLY', 'table is read-only');
+}
+
+function assertKnownColumns(columns, names) {
+  const known = new Set(columns.map((c) => c.name));
+  for (const name of names) {
+    if (!known.has(name)) throw new HttpError(400, 'BAD_COLUMN', `unknown column: ${name}`);
+  }
+}
+
+function validateValue(value) {
+  if (value === null || typeof value === 'string') return value;
+  if (typeof value === 'number' && Number.isFinite(value)) return value;
+  throw new HttpError(400, 'BAD_VALUE', 'value must be null, a string or a finite number');
+}
+
+function whereForKey(identity, parsed) {
+  if (identity.editableBy === 'rowid') {
+    if (parsed.type !== 'rowid') throw new HttpError(400, 'BAD_KEY', 'this table uses rowid keys');
+    return { sql: 'rowid = ?', params: [parsed.value] };
+  }
+  if (parsed.type !== 'pk') throw new HttpError(400, 'BAD_KEY', 'this table uses primary-key keys');
+  if (parsed.value.length !== identity.pkColumns.length) {
+    throw new HttpError(400, 'BAD_KEY', 'wrong number of primary-key values');
+  }
+  return {
+    sql: identity.pkColumns.map((c) => `${quoteIdent(c)} IS ?`).join(' AND '),
+    params: parsed.value.map(validateValue),
+  };
+}
+
+export function updateRow(conn, name, key, changes) {
+  resolveTable(conn, name);
+  const identity = tableIdentity(conn, name);
+  assertWritable(identity);
+  if (!changes || typeof changes !== 'object' || Array.isArray(changes)) {
+    throw new HttpError(400, 'BAD_REQUEST', 'changes is required');
+  }
+  const entries = Object.entries(changes);
+  if (entries.length === 0) throw new HttpError(400, 'BAD_REQUEST', 'changes is required');
+  const columns = tableColumns(conn, name);
+  assertKnownColumns(columns, entries.map(([c]) => c));
+  const values = entries.map(([, v]) => validateValue(v));
+  const where = whereForKey(identity, parseKey(key));
+  const sql = `UPDATE ${quoteIdent(name)} SET ${entries.map(([c]) => `${quoteIdent(c)} = ?`).join(', ')} WHERE ${where.sql}`;
+  const result = conn.prepare(sql).run(...values, ...where.params);
+  if (result.changes === 0) throw new HttpError(404, 'ROW_NOT_FOUND', 'row not found');
+  return { changes: result.changes };
+}
+
+export function insertRow(conn, name, values) {
+  resolveTable(conn, name);
+  const identity = tableIdentity(conn, name);
+  assertWritable(identity);
+  if (values === undefined || values === null) values = {};
+  if (typeof values !== 'object' || Array.isArray(values)) {
+    throw new HttpError(400, 'BAD_REQUEST', 'values must be an object');
+  }
+  const entries = Object.entries(values).filter(([, v]) => v !== undefined);
+  const columns = tableColumns(conn, name);
+  assertKnownColumns(columns, entries.map(([c]) => c));
+  const params = entries.map(([, v]) => validateValue(v));
+  if (identity.editableBy === 'pk') {
+    for (const column of identity.pkColumns) {
+      if (!(column in values)) throw new HttpError(400, 'BAD_KEY', `missing primary-key column: ${column}`);
+    }
+  }
+  const sql =
+    entries.length > 0
+      ? `INSERT INTO ${quoteIdent(name)} (${entries.map(([c]) => quoteIdent(c)).join(', ')}) VALUES (${entries.map(() => '?').join(', ')})`
+      : `INSERT INTO ${quoteIdent(name)} DEFAULT VALUES`;
+  const result = conn.prepare(sql).run(...params);
+  const key =
+    identity.editableBy === 'rowid'
+      ? encodeKey('rowid', result.lastInsertRowid)
+      : encodeKey('pk', identity.pkColumns.map((c) => values[c]));
+  return { key };
+}
+
+export function deleteRows(conn, name, keys) {
+  resolveTable(conn, name);
+  const identity = tableIdentity(conn, name);
+  assertWritable(identity);
+  if (!Array.isArray(keys)) throw new HttpError(400, 'BAD_REQUEST', 'keys is required');
+  const wheres = keys.map((key) => whereForKey(identity, parseKey(key)));
+  if (wheres.length === 0) return { deleted: 0 };
+  const stmt = conn.prepare(`DELETE FROM ${quoteIdent(name)} WHERE ${wheres[0].sql}`);
+  let deleted = 0;
+  conn.exec('BEGIN');
+  try {
+    for (const where of wheres) deleted += stmt.run(...where.params).changes;
+    conn.exec('COMMIT');
+  } catch (err) {
+    try {
+      conn.exec('ROLLBACK');
+    } catch {
+      // transaction already gone
+    }
+    throw err;
+  }
+  return { deleted };
+}

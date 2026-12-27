@@ -4,7 +4,8 @@ import { dirname, join, resolve } from 'node:path';
 import { sendJson, readJson } from './http.js';
 import { HttpError } from './errors.js';
 import { detectKind } from './detect.js';
-import { listTables, tableRows } from './db.js';
+import { listTables, tableRows, updateRow, insertRow, deleteRows } from './db.js';
+import { backupBeforeWrite } from './backup.js';
 
 function requireString(value, name) {
   if (typeof value !== 'string' || value.trim() === '') {
@@ -82,6 +83,30 @@ export function registerApi(router, { registry, dataDir }) {
         where: q.get('where'),
       }),
     );
+  });
+
+  router.add('POST', '/api/databases/:id/tables/:name/rows/delete', async (req, res, params) => {
+    const entry = registry.get(params.id);
+    const body = await readJson(req);
+    backupBeforeWrite(entry, { dataDir });
+    const { deleted } = deleteRows(entry.conn, params.name, body.keys);
+    sendJson(res, 200, { ok: true, deleted });
+  });
+
+  router.add('POST', '/api/databases/:id/tables/:name/rows', async (req, res, params) => {
+    const entry = registry.get(params.id);
+    const body = await readJson(req);
+    backupBeforeWrite(entry, { dataDir });
+    const { key } = insertRow(entry.conn, params.name, body.values);
+    sendJson(res, 200, { ok: true, key });
+  });
+
+  router.add('PATCH', '/api/databases/:id/tables/:name/rows/:key', async (req, res, params) => {
+    const entry = registry.get(params.id);
+    const body = await readJson(req);
+    backupBeforeWrite(entry, { dataDir });
+    const { changes } = updateRow(entry.conn, params.name, params.key, body.changes);
+    sendJson(res, 200, { ok: true, changes });
   });
 
   router.add('POST', '/api/databases/:id/reimport', async (req, res, params) => {
