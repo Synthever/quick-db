@@ -32,10 +32,22 @@ export function registerApi(router, { registry, dataDir }) {
     const entries = [];
     for (const dirent of dirents) {
       const path = join(dir, dirent.name);
-      if (dirent.isDirectory()) {
+      let stats;
+      try {
+        stats = statSync(path);
+      } catch {
+        continue;
+      }
+      if (stats.isDirectory()) {
         entries.push({ name: dirent.name, path, isDir: true, kind: 'dir' });
-      } else {
-        entries.push({ name: dirent.name, path, isDir: false, kind: await detectKind(path) });
+      } else if (stats.isFile()) {
+        let kind = 'unknown';
+        try {
+          kind = await detectKind(path);
+        } catch {
+          kind = 'unknown';
+        }
+        entries.push({ name: dirent.name, path, isDir: false, kind });
       }
     }
     entries.sort((a, b) => {
