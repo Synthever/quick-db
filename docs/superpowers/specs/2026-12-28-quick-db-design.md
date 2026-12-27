@@ -54,7 +54,13 @@ format. quick-db puts all of them behind one grid and one query box.
 | Guarantee | Failure mode |
 |---|---|
 | An opened SQLite file is edited in place. Each edit is a single SQLite statement, so it is atomic. | The file is locked by another program (Windows) or read-only: return 409 with the SQLite message. No partial write. |
-| Before the first write to a directly opened SQLite file in a session, the server copies it into the app data dir as a backup. Last 5 backups per source file. | Backup copy fails: refuse the write with 500 and a message. Never write without a backup. |
+| Before the first write to a directly opened SQLite file in a session, the server writes a consistent snapshot of it into the app data dir with `VACUUM INTO`, through the open connection. Last 5 backups per source file. | The snapshot fails: refuse the write with 500 and a message. Never write without a backup. |
+| The server never changes the journal mode of the user's file. | SQLite creates `-wal`/`-shm` files beside a WAL-mode database on open and checkpoints on close. That is normal SQLite behavior and is allowed. If the folder is read-only, SQLite reports the error and the open or the write fails with 409. |
+| Export never overwrites an existing file unless the request sets `overwrite: true`. The UI sends that flag only after a confirmation dialog. | Target exists and `overwrite` is `false`: 409 `EEXIST`. |
+| Export refuses the source file of the import, the path of any open database, and any path inside the app data dir. | Refused: 403 with the reason. |
+| A query result returns at most 5000 rows. A larger result sets `truncated: true`. | Result is larger than the cap: first 5000 rows, `truncated: true`, notice in the UI. |
+| Re-opening an import source returns the same working copy, so edits survive a close and reopen. | The user wants the original data back: `reimport` resets the working copy from the source file after a confirmation. |
+| Import of CSV and JSONL is streaming, with memory bound by the batch size. JSON arrays and XLSX are read whole. | A JSON or XLSX file is larger than 200 MB: 413 with a message. |
 | Import source files are never modified. | Export refuses a target path equal to the source path. |
 | Type detection for `.db` files reads the first 16 bytes for `SQLite format 3\0`. | Header does not match: 415 "not a SQLite database". |
 | `.sql` import is best effort: every statement that fails is reported with its message. | Some statements fail: continue, report `{okCount, failed:[{index, line, message}]}`. Zero statements succeed: delete the working copy and return 422. |
@@ -115,6 +121,18 @@ changing the design.
   `TEXT`.
 - Table name for an import: the file base name, cleaned to `[A-Za-z0-9_]`, with
   `_2`, `_3` appended on collision inside the working copy.
+- Re-opening an import source path returns the existing working copy
+  (`reused: true`). `POST /api/databases/:id/reimport` replaces that working
+  copy's data with a fresh import from `sourcePath`, after the UI confirms.
+- Query box statements run one by one in autocommit and stop at the first
+  error. `BEGIN`/`COMMIT` typed in the box work as usual.
+- Export guards: refuse an existing target unless `overwrite: true`; refuse the
+  import source, the path of any open database, and paths inside the app data
+  dir.
+- CSV and JSONL imports stream. JSON arrays and XLSX files are read whole and
+  refused above 200 MB.
+- The browser check is a manual checklist, run once by the builder. No browser
+  automation dependency.
 - Destructive SQL confirm: the query box asks for confirmation before running a
   statement that starts with `DROP`, `ALTER`, `TRUNCATE`, or a `DELETE`/`UPDATE`
   with no `WHERE`. This is a UI guard only, not a security control.
@@ -155,7 +173,8 @@ All under `/api`, JSON bodies, `X-Token` header required. Errors:
 |---|---|---|---|
 | GET | `/api/health` | — | `{ok: true}` |
 | GET | `/api/files` | `?dir=<abs path>` | `{dir, parent, entries: [{name, path, isDir, kind}]}`; directories first; `kind` is `sqlite`, `sql`, `csv`, `tsv`, `json`, `jsonl`, `xlsx`, or `unknown` |
-| POST | `/api/open` | `{path}` | `{id, kind, name, tableCount}` |
+| POST | `/api/open` | `{path}` | `{id, kind, name, tableCount, reused?, import?: {okCount, failed}}` |
+| POST | `/api/databases/:id/reimport` | — | `{ok: true, tableCount, import: {okCount, failed}}` |
 | GET | `/api/databases` | — | `[{id, name, kind, path, sourcePath, sizeBytes, openedAt}]` |
 | DELETE | `/api/databases/:id` | — | `{ok: true}`; working copy file is deleted too |
 | GET | `/api/databases/:id/tables` | — | `[{name, type: 'table' | 'view', rows, editable, editableBy: 'rowid' | 'pk' | null}]` |
@@ -163,8 +182,8 @@ All under `/api`, JSON bodies, `X-Token` header required. Errors:
 | PATCH | `/api/databases/:id/tables/:name/rows/:key` | `{changes: {col: value}}` | `{ok: true, changes: 1}` |
 | POST | `/api/databases/:id/tables/:name/rows` | `{values: {col: value}}` | `{ok: true, key}` |
 | POST | `/api/databases/:id/tables/:name/rows/delete` | `{keys: [...]}` | `{ok: true, deleted: n}`; one transaction |
-| POST | `/api/databases/:id/query` | `{sql}` | `{results: [{statement, columns?, rows?, changes, elapsedMs}], error?}` |
-| POST | `/api/databases/:id/export` | `{format: 'csv' | 'json' | 'sql' | 'sqlite', table?, path}` | `{ok: true, path, bytes}` |
+| POST | `/api/databases/:id/query` | `{sql}` | `{results: [{statement, columns?, rows?, truncated?, changes, elapsedMs}], error?: {index, statement, message}}`; stops at the first error |
+| POST | `/api/databases/:id/export` | `{format: 'csv' | 'json' | 'sql' | 'sqlite', table?, path, overwrite?: boolean}` | `{ok: true, path, bytes}`; 409 `EEXIST`; 403 protected path |
 
 Cell encoding in JSON: `NULL` -> `null`; INTEGER/REAL -> number; TEXT -> string;
 BLOB -> `{"$blob": {"bytes": n, "hex": "<first 64 hex chars>"}}`, read-only in the
@@ -186,15 +205,20 @@ Table identity rules:
    over any extension. Otherwise use the extension.
 2. SQLite kind -> open direct (`registry.openDirect`).
 3. Any other kind -> create a working copy `working/<id>.sqlite` and fill it:
-   - CSV/TSV: `csv-parse`; first row is the header. Missing, empty, or duplicate
-     header names become `c1..cn`. Rows are typed by inference.
-   - JSON/JSONL: parse; keys unioned in first-seen order.
-   - XLSX: first sheet.
+   - CSV/TSV: `csv-parse` in stream mode; first row is the header. Missing,
+     empty, or duplicate header names become `c1..cn`. Rows are typed by
+     inference from the first 1000 non-empty values and inserted with a
+     prepared statement in batches of 1000.
+   - JSON/JSONL: JSONL is read line by line as a stream. A JSON array is parsed
+     whole (200 MB limit). Keys are unioned in first-seen order.
+   - XLSX: first sheet (200 MB limit).
    - SQL: `sqlsplit` -> `sqltranslate` -> execute each statement on the working
      copy; count ok and failed.
-4. All rows are inserted inside one transaction per table. On a table failure,
-   roll back that table and report.
-5. Reply with `{id, tableCount, import: {okCount, failed}}`.
+4. All rows of one table are inserted inside one transaction. On a table
+   failure, roll back that table and report.
+5. Reply with `{id, tableCount, import: {okCount, failed}}`. When the source
+   path already has a working copy, return that copy with `reused: true` and
+   do not import again.
 
 ## sqltranslate rules (best effort)
 
@@ -220,8 +244,11 @@ translator never rewrites `INSERT` values.
 - `json`: array of objects, one per row; BLOB -> `{"$blob": hex}`.
 - `sql`: SQLite dialect `BEGIN; CREATE TABLE ...; INSERT INTO ...; COMMIT;`.
 - `sqlite`: copy the working database file to the target path (for a direct
-  open: copy the source file).
-- Refuse when `path` equals the source file of the import.
+  open: write a `VACUUM INTO` snapshot of the source).
+- Refuse when `path` equals the source file of the import, matches the path of
+  any open database, or is inside the app data dir (403).
+- Refuse when the target file exists and `overwrite` is not `true` (409
+  `EEXIST`). The UI asks for confirmation, then sends `overwrite: true`.
 
 ## UI
 
@@ -235,7 +262,7 @@ One page, three regions:
 |  users    1.2k | sort/filter: [where ...] [refresh] [export] |
 |  orders   48   | +------------------------------+----------+ |
 |                | | [] | id | name       | email   |          |
-| [new table]    | | [] | 1  | Rey        | r@x.id  |          |
+|                | | [] | 1  | Rey        | r@x.id  |          |
 |                | +------------------------------+----------+ |
 |                | 1-200 of 1200   [<] [>]  page 1             |
 +----------------+---------------------------------------------+
@@ -250,10 +277,15 @@ One page, three regions:
 - Add row: `+ Row` inserts a row of defaults and reloads the page; an error
   (NOT NULL without default) shows a toast.
 - Delete: row checkboxes then Delete, with a confirmation dialog.
-- Query tab: textarea, Run button, Ctrl+Enter; result grid or a summary line
-  (`3 statements · 12 changes · 4 ms`), and a list of failures when present.
+- Query tab: textarea, Run button, Ctrl+Enter. Statements run in order in
+  autocommit and stop at the first error. The result pane shows the grid of the
+  last SELECT (or the selected result tab when a run returns several), a
+  summary line (`3 statements · 12 changes · 4 ms`), a `truncated` notice when a
+  result hit 5000 rows, and the failing statement with its message when an
+  error stopped the run.
 - Export: format dropdown plus a path input, prefilled with
-  `<source>-export.<ext>`.
+  `<source>-export.<ext>`. An existing target asks for confirmation before the
+  overwrite.
 - Errors show as a toast with the server message.
 
 ## Security
@@ -275,8 +307,9 @@ One page, three regions:
 - API integration: start the server on port 0 with a temp `QUICK_DB_DATA`; open
   fixture files; list tables; rows; PATCH; insert; delete; query; import; export;
   assert on disk bytes and on the responses.
-- Browser check in Brave with automation: open the fixture SQLite file, edit a
-  cell, add and delete a row, run a query, import a CSV, export a CSV.
+- Browser check: a manual checklist the builder runs once in Brave (open a
+  fixture SQLite file, edit a cell, add and delete a row, run a query, import a
+  CSV, export a CSV). No browser automation harness and no test dependency.
 
 ## Left to the builder
 
