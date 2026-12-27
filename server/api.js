@@ -1,0 +1,67 @@
+import { readdirSync, statSync } from 'node:fs';
+import { homedir } from 'node:os';
+import { dirname, join, resolve } from 'node:path';
+import { sendJson, readJson } from './http.js';
+import { HttpError } from './errors.js';
+import { detectKind } from './detect.js';
+import { listTables } from './db.js';
+
+function requireString(value, name) {
+  if (typeof value !== 'string' || value.trim() === '') {
+    throw new HttpError(400, 'BAD_REQUEST', `${name} is required`);
+  }
+  return value;
+}
+
+export function registerApi(router, { registry, dataDir }) {
+  router.add('GET', '/api/files', async (req, res, params, url) => {
+    const raw = url.searchParams.get('dir');
+    const dir = resolve(raw === null || raw === '' ? homedir() : raw);
+    let stats;
+    try {
+      stats = statSync(dir);
+    } catch {
+      throw new HttpError(400, 'BAD_DIR', 'not a directory');
+    }
+    if (!stats.isDirectory()) throw new HttpError(400, 'BAD_DIR', 'not a directory');
+    const dirents = readdirSync(dir, { withFileTypes: true }).filter((d) => !d.name.startsWith('.'));
+    const entries = [];
+    for (const dirent of dirents) {
+      const path = join(dir, dirent.name);
+      if (dirent.isDirectory()) {
+        entries.push({ name: dirent.name, path, isDir: true, kind: 'dir' });
+      } else {
+        entries.push({ name: dirent.name, path, isDir: false, kind: await detectKind(path) });
+      }
+    }
+    entries.sort((a, b) => {
+      if (a.isDir !== b.isDir) return a.isDir ? -1 : 1;
+      return a.name.localeCompare(b.name);
+    });
+    sendJson(res, 200, { dir, parent: dirname(dir), entries });
+  });
+
+  router.add('POST', '/api/open', async (req, res) => {
+    const body = await readJson(req);
+    const path = requireString(body.path, 'path');
+    sendJson(res, 200, await registry.open(path));
+  });
+
+  router.add('GET', '/api/databases', async (req, res) => {
+    sendJson(res, 200, registry.list());
+  });
+
+  router.add('DELETE', '/api/databases/:id', async (req, res, params) => {
+    registry.close(params.id);
+    sendJson(res, 200, { ok: true });
+  });
+
+  router.add('GET', '/api/databases/:id/tables', async (req, res, params) => {
+    const entry = registry.get(params.id);
+    sendJson(res, 200, listTables(entry.conn));
+  });
+
+  router.add('POST', '/api/databases/:id/reimport', async (req, res, params) => {
+    sendJson(res, 200, registry.reimport(params.id));
+  });
+}

@@ -5,6 +5,9 @@ import { fileURLToPath } from 'node:url';
 import { createRouter, sendError, sendJson, serveStatic } from './http.js';
 import { checkRequest, createToken } from './security.js';
 import { HttpError } from './errors.js';
+import { ensureDataDirs } from './paths.js';
+import { createRegistry } from './registry.js';
+import { registerApi } from './api.js';
 
 const defaultPublicDir = join(dirname(fileURLToPath(import.meta.url)), '..', 'public');
 const MAX_PORT_TRIES = 20;
@@ -17,9 +20,12 @@ export async function startServer({
   openBrowser = false,
 } = {}) {
   const router = createRouter();
+  ensureDataDirs(dataDir);
+  const registry = createRegistry({ dataDir });
   router.add('GET', '/api/health', async (req, res) => {
     sendJson(res, 200, { ok: true });
   });
+  registerApi(router, { registry, dataDir });
 
   const context = { dataDir, token, publicDir, router };
   const server = await listen(port, context);
@@ -35,6 +41,7 @@ export async function startServer({
     token,
     url,
     close() {
+      registry.closeAll();
       return new Promise((done) => {
         server.close(() => done());
         server.closeAllConnections();
