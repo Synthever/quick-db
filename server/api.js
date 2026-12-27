@@ -120,6 +120,6 @@ export function registerApi(router, { registry, dataDir }) {
   });
 
   router.add('POST', '/api/databases/:id/reimport', async (req, res, params) => {
-    sendJson(res, 200, registry.reimport(params.id));
+    sendJson(res, 200, await registry.reimport(params.id));
   });
 }
