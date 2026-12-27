@@ -6,7 +6,7 @@ import { HttpError } from './errors.js';
 import { detectKind } from './detect.js';
 import { listTables, tableRows, updateRow, insertRow, deleteRows, runQuery, tableSchema } from './db.js';
 import { backupBeforeWrite } from './backup.js';
-import { exportData } from './export.js';
+import { exportData, exportToTemp, sendDownload } from './export.js';
 
 const WRITE_SQL = /\b(INSERT|UPDATE|DELETE|REPLACE|CREATE|DROP|ALTER|VACUUM|REINDEX)\b/i;
 
@@ -135,6 +135,15 @@ export function registerApi(router, { registry, dataDir }) {
     const sql = typeof body.sql === 'string' ? body.sql : '';
     if (WRITE_SQL.test(sql)) backupBeforeWrite(entry, { dataDir });
     sendJson(res, 200, runQuery(entry.conn, sql));
+  });
+
+  router.add('GET', '/api/databases/:id/export', async (req, res, params, url) => {
+    const entry = registry.get(params.id);
+    const format = url.searchParams.get('format');
+    const table = url.searchParams.get('table') ?? undefined;
+    const baseName = format === 'sqlite' || !table ? entry.name.replace(/\.[^.]+$/, '') : table;
+    const info = await exportToTemp({ conn: entry.conn, format, table, baseName });
+    await sendDownload(res, info);
   });
 
   router.add('POST', '/api/databases/:id/export', async (req, res, params) => {

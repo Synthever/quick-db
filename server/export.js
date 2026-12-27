@@ -1,11 +1,29 @@
 import { once } from 'node:events';
-import { createWriteStream, existsSync, renameSync, statSync, unlinkSync } from 'node:fs';
-import { dirname, isAbsolute, relative, resolve } from 'node:path';
+import { randomBytes } from 'node:crypto';
+import { createReadStream, createWriteStream, existsSync, renameSync, statSync, unlinkSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { dirname, isAbsolute, join, relative, resolve } from 'node:path';
 import { finished } from 'node:stream/promises';
 import { HttpError } from './errors.js';
 import { quoteIdent, resolveTable, tableColumns } from './db.js';
 
 const FORMATS = new Set(['csv', 'json', 'sql', 'sqlite']);
+
+const CONTENT_TYPES = {
+  csv: 'text/csv; charset=utf-8',
+  json: 'application/json; charset=utf-8',
+  sql: 'application/sql; charset=utf-8',
+  sqlite: 'application/vnd.sqlite3',
+};
+
+function timestamp() {
+  return new Date().toISOString().replace(/\.\d+Z$/, '').replace(/[-:]/g, '').replace('T', '-');
+}
+
+function sanitizeBase(name) {
+  const cleaned = String(name ?? '').replace(/[^A-Za-z0-9_.-]/g, '_');
+  return cleaned === '' ? 'export' : cleaned;
+}
 
 function normalizeForCompare(path) {
   return process.platform === 'win32' ? path.toLowerCase() : path;
@@ -107,6 +125,77 @@ async function writeSql(stream, conn, table) {
   stream.end();
 }
 
+export async function writeExport({ conn, format, table }, targetPath) {
+  if (format === 'sqlite') {
+    try {
+      conn.prepare('VACUUM INTO ?').run(targetPath);
+    } catch (err) {
+      throw new HttpError(500, 'EXPORT_FAILED', err.message);
+    }
+    return;
+  }
+  const stream = createWriteStream(targetPath);
+  try {
+    if (format === 'csv') await writeCsv(stream, conn, table);
+    else if (format === 'json') await writeJson(stream, conn, table);
+    else await writeSql(stream, conn, table);
+    await finished(stream);
+  } catch (err) {
+    stream.destroy();
+    try {
+      unlinkSync(targetPath);
+    } catch {
+      // target already gone
+    }
+    if (err instanceof HttpError) throw err;
+    throw new HttpError(500, 'EXPORT_FAILED', err.message);
+  }
+}
+
+export async function exportToTemp({ conn, format, table, baseName }) {
+  if (!FORMATS.has(format)) throw new HttpError(400, 'BAD_REQUEST', 'unknown export format');
+  if ((format === 'csv' || format === 'json') && (typeof table !== 'string' || table === '')) {
+    throw new HttpError(400, 'TABLE_REQUIRED', 'table is required for this format');
+  }
+  if (typeof table === 'string' && table !== '') resolveTable(conn, table);
+  const tmpPath = join(tmpdir(), `quick-db-export-${randomBytes(6).toString('hex')}.${format}`);
+  await writeExport({ conn, format, table }, tmpPath);
+  const bytes = statSync(tmpPath).size;
+  const filename = `${sanitizeBase(baseName)}-${timestamp()}.${format}`;
+  return { tmpPath, filename, contentType: CONTENT_TYPES[format], bytes };
+}
+
+export async function sendDownload(res, { tmpPath, filename, contentType, bytes }) {
+  if (res.writableEnded) {
+    try {
+      unlinkSync(tmpPath);
+    } catch {
+      // already gone
+    }
+    return;
+  }
+  res.writeHead(200, {
+    'content-type': contentType,
+    'content-length': bytes,
+    'content-disposition': `attachment; filename="${filename}"`,
+    'cache-control': 'no-store',
+  });
+  const cleanup = () => {
+    try {
+      unlinkSync(tmpPath);
+    } catch {
+      // already gone
+    }
+  };
+  res.on('close', cleanup);
+  const stream = createReadStream(tmpPath);
+  await new Promise((ok, fail) => {
+    stream.on('error', fail);
+    stream.on('end', ok);
+    stream.pipe(res);
+  });
+}
+
 export async function exportData({ conn, registry, dataDir, format, table, path: targetPath, overwrite = false }) {
   if (typeof targetPath !== 'string' || targetPath.trim() === '') {
     throw new HttpError(400, 'BAD_REQUEST', 'path is required');
@@ -133,30 +222,7 @@ export async function exportData({ conn, registry, dataDir, format, table, path:
   const tmp = `${target}.qdb-tmp`;
   if (existsSync(tmp)) unlinkSync(tmp);
 
-  if (format === 'sqlite') {
-    try {
-      conn.prepare('VACUUM INTO ?').run(tmp);
-    } catch (err) {
-      throw new HttpError(500, 'EXPORT_FAILED', err.message);
-    }
-  } else {
-    const stream = createWriteStream(tmp);
-    try {
-      if (format === 'csv') await writeCsv(stream, conn, table);
-      else if (format === 'json') await writeJson(stream, conn, table);
-      else await writeSql(stream, conn, table);
-      await finished(stream);
-    } catch (err) {
-      stream.destroy();
-      try {
-        unlinkSync(tmp);
-      } catch {
-        // tmp already gone
-      }
-      if (err instanceof HttpError) throw err;
-      throw new HttpError(500, 'EXPORT_FAILED', err.message);
-    }
-  }
+  await writeExport({ conn, format, table }, tmp);
 
   if (existsSync(target)) unlinkSync(target);
   renameSync(tmp, target);
