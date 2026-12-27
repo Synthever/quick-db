@@ -173,9 +173,9 @@ All under `/api`, JSON bodies, `X-Token` header required. Errors:
 |---|---|---|---|
 | GET | `/api/health` | — | `{ok: true}` |
 | GET | `/api/files` | `?dir=<abs path>` | `{dir, parent, entries: [{name, path, isDir, kind}]}`; directories first; `kind` is `sqlite`, `sql`, `csv`, `tsv`, `json`, `jsonl`, `xlsx`, or `unknown` |
-| POST | `/api/open` | `{path}` | `{id, kind, name, tableCount, reused?, import?: {okCount, failed}}` |
+| POST | `/api/open` | `{path}` | `{id, kind, sourceKind, name, path, tableCount, reused?, import?: {okCount, failed}}` |
 | POST | `/api/databases/:id/reimport` | — | `{ok: true, tableCount, import: {okCount, failed}}` |
-| GET | `/api/databases` | — | `[{id, name, kind, path, sourcePath, sizeBytes, openedAt}]` |
+| GET | `/api/databases` | — | `[{id, name, kind, sourceKind, path, sourcePath, sizeBytes, openedAt}]` |
 | DELETE | `/api/databases/:id` | — | `{ok: true}`; working copy file is deleted too |
 | GET | `/api/databases/:id/tables` | — | `[{name, type: 'table' | 'view', rows, editable, editableBy: 'rowid' | 'pk' | null}]` |
 | GET | `/api/databases/:id/tables/:name/rows` | `?limit=200&offset=0&sort=<col>&dir=asc|desc&where=<expr>` | `{columns: [{name, type, pk}], rows, keys, total, editable, editableBy}` |
@@ -184,6 +184,10 @@ All under `/api`, JSON bodies, `X-Token` header required. Errors:
 | POST | `/api/databases/:id/tables/:name/rows/delete` | `{keys: [...]}` | `{ok: true, deleted: n}`; one transaction |
 | POST | `/api/databases/:id/query` | `{sql}` | `{results: [{statement, columns?, rows?, truncated?, changes, elapsedMs}], error?: {index, statement, message}}`; stops at the first error |
 | POST | `/api/databases/:id/export` | `{format: 'csv' | 'json' | 'sql' | 'sqlite', table?, path, overwrite?: boolean}` | `{ok: true, path, bytes}`; 409 `EEXIST`; 403 protected path |
+
+`kind` is `direct` for a SQLite file opened in place, or `working` for an
+imported working copy. `sourceKind` is the detected file kind (`sqlite`, `sql`,
+`csv`, `tsv`, `json`, `jsonl`, `xlsx`).
 
 Cell encoding in JSON: `NULL` -> `null`; INTEGER/REAL -> number; TEXT -> string;
 BLOB -> `{"$blob": {"bytes": n, "hex": "<first 64 hex chars>"}}`, read-only in the
@@ -227,8 +231,8 @@ MySQL: drop backticks; drop `CREATE DATABASE`/`USE`; drop `SET ...`,
 options after the closing parenthesis (`ENGINE=`, `DEFAULT CHARSET=`,
 `COLLATE=`, `COMMENT=`); `AUTO_INCREMENT` column attribute -> `AUTOINCREMENT`
 with the column type set to `INTEGER PRIMARY KEY`; drop `UNSIGNED`; drop inline
-`KEY`, `INDEX`, `CONSTRAINT ... FOREIGN KEY`; turn `UNIQUE KEY name (cols)` into
-`CREATE UNIQUE INDEX name ON tbl (cols)`; `'0000-00-00'` date defaults pass
+`KEY`, `INDEX`, `CONSTRAINT ... FOREIGN KEY`; turn `CONSTRAINT name UNIQUE (cols)`, a named table constraint, so the translator
+keeps returning one statement; `'0000-00-00'` date defaults pass
 through as text.
 
 PostgreSQL: `SERIAL`/`BIGSERIAL` -> `INTEGER`; drop `::type` casts; drop
