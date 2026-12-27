@@ -2,6 +2,7 @@ import { api, initToken } from './api.js';
 import { icon } from './icons.js';
 import { renderGrid } from './grid.js';
 import { initConsole } from './console.js';
+import { renderSchema, clearSchema } from './schema.js';
 import { KEYS, getStored, setStored } from './store.js';
 
 const $ = (id) => document.getElementById(id);
@@ -23,6 +24,7 @@ const state = {
   mask: false,
   saved: [],
   history: [],
+  schema: null,
   dir: null,
   filter: '',
   loadSeq: 0,
@@ -357,7 +359,6 @@ async function selectTable(name) {
   if (state.tab === 'schema' || state.tab === 'export') showTab('browse');
   renderSidebar();
   await loadRows();
-  if (state.tab === 'schema') await loadSchemaView();
 }
 
 // ---------- rows ----------
@@ -738,13 +739,48 @@ function showTab(tab) {
 }
 
 async function loadSchemaView() {
-  $('schema-title').textContent = state.currentTable ? `Table Schema: ${state.currentTable}` : 'Table Schema';
-  $('schema-cols-body').innerHTML = '';
-  $('schema-indexes-wrap').hidden = true;
-  $('schema-triggers-wrap').hidden = true;
-  $('schema-ddl').textContent = state.currentTable
-    ? 'Schema view is not wired yet.'
-    : 'Select a table to see its schema.';
+  if (!state.currentDbId || !state.currentTable) {
+    state.schema = null;
+    clearSchema();
+    return;
+  }
+  let schema;
+  try {
+    schema = await api('GET', `/api/databases/${state.currentDbId}/tables/${encodeURIComponent(state.currentTable)}/schema`);
+  } catch (err) {
+    state.schema = null;
+    clearSchema();
+    toast(err.message, 'error');
+    return;
+  }
+  state.schema = schema;
+  renderSchema(schema);
+}
+
+async function copyDdl() {
+  const ddl = state.schema?.ddl;
+  if (!ddl) {
+    toast('Nothing to copy');
+    return;
+  }
+  try {
+    await navigator.clipboard.writeText(ddl);
+    toast('DDL copied', 'success');
+    return;
+  } catch {
+    // clipboard API unavailable: fall back to a hidden textarea
+  }
+  const area = document.createElement('textarea');
+  area.value = ddl;
+  document.body.append(area);
+  area.select();
+  try {
+    document.execCommand('copy');
+    toast('DDL copied', 'success');
+  } catch {
+    toast('Could not copy the DDL', 'error');
+  }
+  area.remove();
 }
 
 // ---------- open file dialog ----------
@@ -1051,6 +1087,9 @@ function wire() {
   }
 
   $('settings-btn').addEventListener('click', openSettings);
+  $('schema-copy-btn').addEventListener('click', () => {
+    copyDdl().catch((err) => toast(err.message, 'error'));
+  });
   $('settings-close').addEventListener('click', () => {
     $('settings-modal').hidden = true;
   });
