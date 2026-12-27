@@ -1,143 +1,375 @@
 import { api, initToken } from './api.js';
+import { icon } from './icons.js';
 import { renderGrid } from './grid.js';
+import { KEYS, getStored, setStored } from './store.js';
 
 const $ = (id) => document.getElementById(id);
-
 const OPENABLE = new Set(['sqlite', 'sql', 'csv', 'tsv', 'json', 'jsonl', 'xlsx']);
+const PAGE_SIZES = [100, 200, 500];
+
+const token = initToken();
 
 const state = {
   dbs: [],
   currentDbId: null,
   tables: [],
   currentTable: null,
+  tab: 'browse',
   page: { limit: 200, offset: 0, sort: null, dir: 'asc', where: '' },
   selected: new Set(),
   rows: null,
+  hidden: new Map(),
+  mask: false,
+  saved: [],
+  history: [],
   dir: null,
+  filter: '',
+  loadSeq: 0,
+  whereTimer: null,
 };
 
-let toastTimer = null;
+let consoleApi = null;
 
-function toast(message) {
-  const el = $('toast');
+function formatNumber(value) {
+  return Number(value ?? 0).toLocaleString('en-US');
+}
+
+function toast(message, variant = 'info') {
+  const container = $('toast-container');
+  while (container.children.length >= 4) container.firstElementChild.remove();
+  const el = document.createElement('div');
+  el.className = `toast toast-${variant}`;
   el.textContent = message;
-  el.hidden = false;
-  if (toastTimer) clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => {
-    el.hidden = true;
-  }, 4000);
+  container.append(el);
+  setTimeout(() => el.remove(), 2600);
 }
 
 function currentDb() {
   return state.dbs.find((db) => db.id === state.currentDbId) ?? null;
 }
 
-function tablesBase() {
-  return `/api/databases/${state.currentDbId}/tables/${encodeURIComponent(state.currentTable)}`;
+function matchesFilter(text) {
+  return state.filter === '' || String(text).toLowerCase().includes(state.filter);
 }
 
-// ---------- database list and tables ----------
+function hiddenSet(create = false) {
+  const key = `${state.currentDbId}:${state.currentTable}`;
+  let set = state.hidden.get(key);
+  if (!set) {
+    set = new Set();
+    if (create) state.hidden.set(key, set);
+  }
+  return set;
+}
+
+// ---------- header ----------
+
+function updateHeader() {
+  const db = currentDb();
+  $('breadcrumb-kind').textContent = db ? db.sourceKind : '—';
+  $('breadcrumb-name').textContent = db ? `${db.name} (${db.kind})` : 'no database';
+  const pill = $('conn-pill');
+  pill.classList.toggle('pill-ok', Boolean(db));
+  pill.classList.toggle('pill-muted', !db);
+  $('conn-pill-label').textContent = db ? 'Connected' : 'No database';
+  $('reimport-btn').disabled = !(db && db.kind === 'working');
+  $('close-db-btn').disabled = !db;
+  const pillConsole = $('console-pill');
+  if (pillConsole) pillConsole.textContent = db ? db.name : 'No database';
+}
+
+// ---------- sidebar ----------
+
+function sideRow({ iconName, label, meta, active = false, title, onClick, onDelete, dot = null, time = null }) {
+  const li = document.createElement('li');
+  const row = document.createElement('div');
+  row.className = `side-item${active ? ' active' : ''}`;
+  const open = document.createElement('button');
+  open.type = 'button';
+  open.className = 'row-open';
+  if (title) open.title = title;
+  if (iconName) open.append(icon(iconName));
+  if (time) {
+    const t = document.createElement('span');
+    t.className = 'hist-time';
+    t.textContent = time;
+    open.append(t);
+  }
+  if (dot) {
+    const d = document.createElement('span');
+    d.className = `hist-dot${dot === 'bad' ? ' bad' : ''}`;
+    open.append(d);
+  }
+  const text = document.createElement('span');
+  text.className = 'text';
+  text.textContent = label;
+  open.append(text);
+  if (meta !== undefined && meta !== null) {
+    const m = document.createElement('span');
+    m.className = 'meta';
+    m.textContent = meta;
+    open.append(m);
+  }
+  open.addEventListener('click', onClick);
+  row.append(open);
+  if (onDelete) {
+    const del = document.createElement('button');
+    del.type = 'button';
+    del.className = 'side-delete';
+    del.title = 'Delete';
+    del.append(icon('x'));
+    del.addEventListener('click', (event) => {
+      event.stopPropagation();
+      onDelete();
+    });
+    row.append(del);
+  }
+  li.append(row);
+  return li;
+}
+
+function emptyItem(text) {
+  const li = document.createElement('li');
+  li.className = 'side-empty';
+  li.textContent = text;
+  return li;
+}
+
+function renderSidebar() {
+  const connList = $('connections-list');
+  connList.innerHTML = '';
+  const conns = state.dbs.filter((db) => matchesFilter(db.name));
+  if (conns.length === 0) connList.append(emptyItem(state.dbs.length === 0 ? 'No database open' : 'No matches'));
+  for (const db of conns) {
+    connList.append(
+      sideRow({
+        iconName: 'hard-drive',
+        label: db.name,
+        meta: db.kind,
+        active: db.id === state.currentDbId,
+        title: `${db.name} (${db.kind})`,
+        onClick: () => {
+          selectDb(db.id).catch((err) => toast(err.message, 'error'));
+        },
+      }),
+    );
+  }
+
+  const tables = state.tables.filter((t) => t.type === 'table');
+  const views = state.tables.filter((t) => t.type === 'view');
+  $('tables-count').textContent = `Tables (${tables.length})`;
+  $('views-count').textContent = `Views (${views.length})`;
+
+  const tableList = $('tables-list');
+  tableList.innerHTML = '';
+  const shownTables = tables.filter((t) => matchesFilter(t.name));
+  if (shownTables.length === 0) tableList.append(emptyItem(state.currentDbId ? 'No tables' : 'Open a file'));
+  for (const table of shownTables) {
+    tableList.append(
+      sideRow({
+        iconName: 'table-2',
+        label: table.name,
+        meta: table.rows === null ? '' : formatNumber(table.rows),
+        active: table.name === state.currentTable,
+        title: `${table.name}${table.editable ? '' : ' (read-only)'}`,
+        onClick: () => {
+          selectTable(table.name).catch((err) => toast(err.message, 'error'));
+        },
+      }),
+    );
+  }
+
+  const viewList = $('views-list');
+  viewList.innerHTML = '';
+  const shownViews = views.filter((t) => matchesFilter(t.name));
+  if (shownViews.length === 0) viewList.append(emptyItem(state.currentDbId ? 'No views' : ''));
+  for (const view of shownViews) {
+    viewList.append(
+      sideRow({
+        iconName: 'eye',
+        label: view.name,
+        meta: 'view',
+        active: view.name === state.currentTable,
+        onClick: () => {
+          selectTable(view.name).catch((err) => toast(err.message, 'error'));
+        },
+      }),
+    );
+  }
+
+  $('saved-count').textContent = `Saved Queries (${state.saved.length})`;
+  const savedList = $('saved-list');
+  savedList.innerHTML = '';
+  const shownSaved = state.saved.filter((entry) => matchesFilter(entry.name));
+  if (shownSaved.length === 0) savedList.append(emptyItem(state.saved.length === 0 ? 'None saved' : 'No matches'));
+  for (const entry of shownSaved) {
+    savedList.append(
+      sideRow({
+        iconName: 'bookmark',
+        label: entry.name,
+        title: entry.sql,
+        onClick: () => {
+          if (consoleApi) {
+            consoleApi.setSql(entry.sql);
+            consoleApi.focus();
+          }
+        },
+        onDelete: () => {
+          if (!confirm(`Delete saved query "${entry.name}"?`)) return;
+          state.saved = state.saved.filter((item) => item.id !== entry.id);
+          setStored(KEYS.saved, state.saved);
+          renderSidebar();
+        },
+      }),
+    );
+  }
+
+  const historyList = $('history-list');
+  historyList.innerHTML = '';
+  const shownHistory = state.history.filter((entry) => matchesFilter(entry.sql)).slice(0, 20);
+  if (shownHistory.length === 0) historyList.append(emptyItem(state.history.length === 0 ? 'No runs yet' : 'No matches'));
+  for (const entry of shownHistory) {
+    historyList.append(
+      sideRow({
+        time: formatHistoryTime(entry.at),
+        dot: entry.ok ? 'ok' : 'bad',
+        label: firstLine(entry.sql),
+        title: entry.sql,
+        onClick: () => {
+          if (consoleApi) {
+            consoleApi.setSql(entry.sql);
+            consoleApi.focus();
+          }
+        },
+      }),
+    );
+  }
+}
+
+function firstLine(text) {
+  return String(text ?? '').split(/\r?\n/)[0].slice(0, 60);
+}
+
+function formatHistoryTime(at) {
+  const date = new Date(at);
+  if (Number.isNaN(date.getTime())) return '--:--';
+  return date.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' });
+}
+
+// ---------- databases and tables ----------
 
 async function refreshDbs(preferredId = state.currentDbId) {
-  state.dbs = await api('GET', '/api/databases');
-  const select = $('db-select');
-  select.innerHTML = '';
-  const placeholder = document.createElement('option');
-  placeholder.value = '';
-  placeholder.textContent = state.dbs.length ? '— select database —' : '— no database open —';
-  select.append(placeholder);
-  for (const db of state.dbs) {
-    const option = document.createElement('option');
-    option.value = db.id;
-    option.textContent = `${db.name} (${db.kind})`;
-    select.append(option);
+  try {
+    state.dbs = await api('GET', '/api/databases');
+  } catch (err) {
+    toast(err.message, 'error');
+    return;
   }
   if (preferredId && state.dbs.some((db) => db.id === preferredId)) {
-    select.value = preferredId;
     if (state.currentDbId !== preferredId) {
       await selectDb(preferredId);
-    } else if (state.currentTable && !state.tables.some((t) => t.name === state.currentTable)) {
-      state.currentTable = null;
-      renderTables();
-      clearGrid();
+      return;
     }
-  } else {
-    state.currentDbId = null;
-    state.currentTable = null;
-    state.tables = [];
-    select.value = '';
-    renderTables();
-    clearGrid();
+    updateHeader();
+    renderSidebar();
+    return;
   }
+  state.currentDbId = null;
+  state.currentTable = null;
+  state.tables = [];
+  state.rows = null;
+  updateHeader();
+  renderSidebar();
+  clearGrid();
 }
 
 async function selectDb(id) {
   state.currentDbId = id;
   state.currentTable = null;
   state.selected.clear();
-  $('db-select').value = id;
+  state.rows = null;
+  updateHeader();
   await loadTables();
 }
 
 async function loadTables() {
   if (!state.currentDbId) {
     state.tables = [];
-    renderTables();
+    renderSidebar();
+    clearGrid();
     return;
   }
-  state.tables = await api('GET', `/api/databases/${state.currentDbId}/tables`);
-  renderTables();
-  if (state.tables.length > 0) {
-    const name = state.tables.some((t) => t.name === state.currentTable) ? state.currentTable : state.tables[0].name;
-    await selectTable(name);
+  try {
+    state.tables = await api('GET', `/api/databases/${state.currentDbId}/tables`);
+  } catch (err) {
+    toast(err.message, 'error');
+    state.tables = [];
+    renderSidebar();
+    clearGrid();
+    return;
+  }
+  renderSidebar();
+  const names = state.tables.map((t) => t.name);
+  if (state.currentTable && names.includes(state.currentTable)) {
+    await selectTable(state.currentTable);
+  } else if (names.length > 0) {
+    await selectTable(names[0]);
   } else {
     state.currentTable = null;
     clearGrid();
   }
 }
 
-function renderTables() {
-  const list = $('table-list');
-  list.innerHTML = '';
-  for (const table of state.tables) {
-    const li = document.createElement('li');
-    if (table.name === state.currentTable) li.classList.add('active');
-    const name = document.createElement('span');
-    name.textContent = table.name;
-    const meta = document.createElement('span');
-    meta.className = 'meta';
-    const parts = [table.type];
-    if (table.rows !== null && table.rows !== undefined) parts.push(`${table.rows} rows`);
-    if (!table.editable) parts.push('read-only');
-    meta.textContent = parts.join(' · ');
-    li.append(name, meta);
-    li.addEventListener('click', () => {
-      selectTable(table.name).catch((err) => toast(err.message));
-    });
-    list.append(li);
+async function reloadTablesAndRows() {
+  if (!state.currentDbId) return;
+  try {
+    state.tables = await api('GET', `/api/databases/${state.currentDbId}/tables`);
+  } catch (err) {
+    toast(err.message, 'error');
+    return;
   }
-}
-
-async function selectTable(name) {
-  state.currentTable = name;
-  state.page.offset = 0;
-  state.page.sort = null;
-  state.page.dir = 'asc';
-  state.page.where = '';
-  $('where-input').value = '';
-  state.selected.clear();
-  renderTables();
+  renderSidebar();
   await loadRows();
 }
 
-// ---------- browsing ----------
+async function selectTable(name) {
+  const changed = state.currentTable !== name;
+  state.currentTable = name;
+  if (changed) {
+    state.page.offset = 0;
+    state.page.sort = null;
+    state.page.dir = 'asc';
+    state.page.where = '';
+    $('where-input').value = '';
+    $('where-clear').hidden = true;
+  }
+  state.selected.clear();
+  if (state.tab === 'schema' || state.tab === 'export') showTab('browse');
+  renderSidebar();
+  await loadRows();
+  if (state.tab === 'schema') await loadSchemaView();
+}
+
+// ---------- rows ----------
 
 function clearGrid() {
-  $('grid-wrap').innerHTML = '';
-  $('page-label').textContent = '';
-  $('prev-page').disabled = true;
-  $('next-page').disabled = true;
   state.rows = null;
+  const wrap = $('grid-wrap');
+  wrap.innerHTML = '';
+  const empty = document.createElement('div');
+  empty.className = 'grid-empty';
+  empty.textContent = state.currentDbId ? 'Select a table to browse its rows.' : 'Open a file to get started.';
+  wrap.append(empty);
+  $('pagination-info').textContent = 'Showing 0–0 of 0';
+  $('page-indicator').textContent = '0 of 0';
+  $('page-prev').disabled = true;
+  $('page-next').disabled = true;
+  $('tab-table-name').textContent = '—';
+  $('tab-total-rows').textContent = '0 total rows';
+  $('add-row-btn').disabled = true;
+  $('add-filter-btn').disabled = true;
+  updateDeleteButton();
+  updateColumnsMenu();
 }
 
 async function loadRows() {
@@ -145,21 +377,27 @@ async function loadRows() {
     clearGrid();
     return;
   }
+  const seq = ++state.loadSeq;
   const params = new URLSearchParams({ limit: String(state.page.limit), offset: String(state.page.offset) });
   if (state.page.sort) {
     params.set('sort', state.page.sort);
     params.set('dir', state.page.dir);
   }
   if (state.page.where.trim() !== '') params.set('where', state.page.where.trim());
+  let data;
   try {
-    state.rows = await api('GET', `${tablesBase()}/rows?${params.toString()}`);
+    data = await api(
+      'GET',
+      `/api/databases/${state.currentDbId}/tables/${encodeURIComponent(state.currentTable)}/rows?${params.toString()}`,
+    );
   } catch (err) {
-    state.rows = null;
-    clearGrid();
-    toast(err.message);
+    if (seq !== state.loadSeq) return;
+    toast(err.message, 'error');
     return;
   }
-  if (state.rows.rows.length === 0 && state.page.offset > 0 && state.rows.total > 0) {
+  if (seq !== state.loadSeq) return;
+  state.rows = data;
+  if (data.rows.length === 0 && state.page.offset > 0 && data.total > 0) {
     state.page.offset = Math.max(0, state.page.offset - state.page.limit);
     await loadRows();
     return;
@@ -173,6 +411,14 @@ function renderRows() {
     clearGrid();
     return;
   }
+  const table = state.tables.find((t) => t.name === state.currentTable);
+  const editable = Boolean(data.editable) && !(table && table.type === 'view');
+  const hidden = hiddenSet();
+  const known = new Set(data.columns.map((c) => c.name));
+  for (const name of [...hidden]) {
+    if (!known.has(name)) hidden.delete(name);
+  }
+
   renderGrid($('grid-wrap'), {
     columns: data.columns,
     rows: data.rows,
@@ -181,6 +427,8 @@ function renderRows() {
     editableBy: data.editableBy,
     sort: state.page.sort ? { column: state.page.sort, dir: state.page.dir } : null,
     selected: state.selected,
+    hidden,
+    mask: state.mask,
     onSort: (column) => {
       if (state.page.sort === column) {
         state.page.dir = state.page.dir === 'asc' ? 'desc' : 'asc';
@@ -189,174 +437,307 @@ function renderRows() {
         state.page.dir = 'asc';
       }
       state.page.offset = 0;
-      loadRows().catch((err) => toast(err.message));
+      loadRows().catch((err) => toast(err.message, 'error'));
     },
     onEdit: (key, column, value) => {
-      patchCell(key, column, value).catch((err) => toast(err.message));
+      patchCell(key, column, value).catch((err) => toast(err.message, 'error'));
     },
     onSetNull: (key, column) => {
-      patchCell(key, column, null).catch((err) => toast(err.message));
+      patchCell(key, column, null).catch((err) => toast(err.message, 'error'));
     },
     onToggle: (key, checked) => {
       if (checked) state.selected.add(key);
       else state.selected.delete(key);
+      updateDeleteButton();
     },
   });
-  updatePager();
-}
 
-async function patchCell(key, column, value) {
-  try {
-    await api('PATCH', `${tablesBase()}/rows/${encodeURIComponent(key)}`, { changes: { [column]: value } });
-  } catch (err) {
-    toast(err.message);
-  }
-  await loadRows();
+  $('add-row-btn').disabled = !editable;
+  $('add-filter-btn').disabled = data.columns.length === 0;
+  $('where-clear').hidden = $('where-input').value === '';
+  updatePager();
+  updateTabMeta();
+  updateDeleteButton();
+  updateMaskUi();
+  updateColumnsMenu();
 }
 
 function updatePager() {
   const data = state.rows;
-  const label = $('page-label');
-  if (!data) {
-    label.textContent = '';
-    $('prev-page').disabled = true;
-    $('next-page').disabled = true;
-    return;
-  }
+  if (!data) return;
   const from = data.rows.length === 0 ? 0 : state.page.offset + 1;
   const to = state.page.offset + data.rows.length;
-  label.textContent = data.rows.length === 0 ? `0 of ${data.total}` : `${from}-${to} of ${data.total}`;
-  $('prev-page').disabled = state.page.offset === 0;
-  $('next-page').disabled = state.page.offset + state.page.limit >= data.total;
+  $('pagination-info').textContent = `Showing ${formatNumber(from)}–${formatNumber(to)} of ${formatNumber(data.total)}`;
+  const pages = data.total === 0 ? 0 : Math.ceil(data.total / state.page.limit);
+  $('page-indicator').textContent = `${formatNumber(pages === 0 ? 0 : Math.floor(state.page.offset / state.page.limit) + 1)} of ${formatNumber(pages)}`;
+  $('page-prev').disabled = state.page.offset === 0;
+  $('page-next').disabled = state.page.offset + state.page.limit >= data.total;
 }
 
-async function addRow() {
-  if (!state.currentDbId || !state.currentTable) return;
+function updateTabMeta() {
+  const data = state.rows;
+  $('tab-table-name').textContent = state.currentTable ?? '—';
+  $('tab-total-rows').textContent = `${formatNumber(data ? data.total : 0)} total rows`;
+}
+
+function updateDeleteButton() {
+  const count = state.selected.size;
+  const button = $('delete-selected-btn');
+  button.disabled = count === 0;
+  button.classList.toggle('btn-danger', count > 0);
+  $('delete-selected-label').textContent = count > 0 ? `Delete Selected (${count})` : 'Delete Selected';
+}
+
+function updateMaskUi() {
+  const toggle = $('mask-toggle');
+  toggle.classList.toggle('off', !state.mask);
+  $('mask-icon-use').setAttribute('href', state.mask ? '#i-eye-off' : '#i-eye');
+  $('mask-label').textContent = state.mask ? 'Masked' : 'Visible';
+}
+
+function updateColumnsMenu() {
+  const menu = $('columns-menu');
+  const label = $('columns-label');
+  menu.innerHTML = '';
+  const data = state.rows;
+  if (!data || data.columns.length === 0) {
+    label.textContent = 'Columns';
+    return;
+  }
+  const hidden = hiddenSet();
+  const visible = data.columns.filter((c) => !hidden.has(c.name)).length;
+  label.textContent = `Columns (${visible}/${data.columns.length})`;
+  const title = document.createElement('div');
+  title.className = 'menu-title';
+  title.textContent = 'Visible Columns';
+  menu.append(title);
+  for (const column of data.columns) {
+    const row = document.createElement('label');
+    const box = document.createElement('input');
+    box.type = 'checkbox';
+    box.checked = !hidden.has(column.name);
+    box.addEventListener('change', () => {
+      const set = hiddenSet(true);
+      if (box.checked) {
+        set.delete(column.name);
+      } else {
+        const remaining = data.columns.filter((c) => c.name !== column.name && !set.has(c.name)).length;
+        if (remaining === 0) {
+          box.checked = true;
+          toast('At least one column stays visible');
+          return;
+        }
+        set.add(column.name);
+      }
+      renderRows();
+    });
+    const name = document.createElement('span');
+    name.textContent = column.name;
+    row.append(box, name);
+    menu.append(row);
+  }
+}
+
+async function patchCell(key, column, value) {
   try {
-    await api('POST', `${tablesBase()}/rows`, { values: {} });
+    await api(
+      'PATCH',
+      `/api/databases/${state.currentDbId}/tables/${encodeURIComponent(state.currentTable)}/rows/${encodeURIComponent(key)}`,
+      { changes: { [column]: value } },
+    );
   } catch (err) {
-    toast(err.message);
+    toast(err.message, 'error');
   }
   await loadRows();
+}
+
+function setMask(on) {
+  state.mask = Boolean(on);
+  setStored(KEYS.mask, state.mask);
+  updateMaskUi();
+  if (state.rows) renderRows();
+  if (consoleApi) consoleApi.rerender();
 }
 
 async function deleteSelected() {
   if (!state.currentDbId || !state.currentTable) return;
   const keys = [...state.selected];
-  if (keys.length === 0) {
-    toast('Select at least one row first');
+  if (keys.length === 0) return;
+  if (!confirm(`Delete ${keys.length} row(s)?`)) return;
+  try {
+    await api(
+      'POST',
+      `/api/databases/${state.currentDbId}/tables/${encodeURIComponent(state.currentTable)}/rows/delete`,
+      { keys },
+    );
+  } catch (err) {
+    toast(err.message, 'error');
     return;
   }
-  if (!confirm(`Delete ${keys.length} row${keys.length === 1 ? '' : 's'}?`)) return;
+  state.selected.clear();
+  toast(`Deleted ${keys.length} row${keys.length === 1 ? '' : 's'}`, 'success');
+  await reloadTablesAndRows();
+}
+
+// ---------- add row ----------
+
+async function openAddRow() {
+  if (!state.currentDbId || !state.currentTable) return;
+  let schema;
   try {
-    await api('POST', `${tablesBase()}/rows/delete`, { keys });
-    state.selected.clear();
+    schema = await api('GET', `/api/databases/${state.currentDbId}/tables/${encodeURIComponent(state.currentTable)}/schema`);
   } catch (err) {
-    toast(err.message);
+    toast(err.message, 'error');
+    return;
   }
-  await loadRows();
+  $('add-row-title').textContent = `Add New Row to ${state.currentTable}`;
+  const fields = $('add-row-fields');
+  fields.innerHTML = '';
+  for (const column of schema.columns) {
+    const field = document.createElement('div');
+    field.className = 'field';
+    const label = document.createElement('label');
+    const name = document.createElement('span');
+    name.className = 'label-name';
+    name.textContent = column.name;
+    const type = document.createElement('span');
+    type.className = 'label-type';
+    type.textContent = column.type || 'ANY';
+    const nullToggle = document.createElement('span');
+    nullToggle.className = 'null-toggle';
+    const nullBox = document.createElement('input');
+    nullBox.type = 'checkbox';
+    nullBox.dataset.null = '1';
+    const nullText = document.createElement('span');
+    nullText.textContent = 'NULL';
+    nullToggle.append(nullBox, nullText);
+    label.append(name, type, nullToggle);
+    const input = document.createElement('input');
+    input.type = 'text';
+    input.dataset.col = column.name;
+    input.spellcheck = false;
+    input.autocomplete = 'off';
+    nullBox.addEventListener('change', () => {
+      input.disabled = nullBox.checked;
+      if (nullBox.checked) input.value = '';
+    });
+    field.append(label, input);
+    fields.append(field);
+  }
+  $('add-row-modal').hidden = false;
+  const first = fields.querySelector('input[type="text"]');
+  if (first) first.focus();
 }
 
-// ---------- query tab ----------
-
-function showTab(which) {
-  const query = which === 'query';
-  $('tab-browse').classList.toggle('active', !query);
-  $('tab-query').classList.toggle('active', query);
-  $('browse-panel').hidden = query;
-  $('query-panel').hidden = !query;
+async function submitAddRow(event) {
+  event.preventDefault();
+  const values = {};
+  for (const field of $('add-row-fields').querySelectorAll('.field')) {
+    const input = field.querySelector('input[data-col]');
+    const box = field.querySelector('input[data-null]');
+    if (!input) continue;
+    if (box && box.checked) {
+      values[input.dataset.col] = null;
+    } else if (input.value !== '') {
+      values[input.dataset.col] = input.value;
+    }
+  }
+  try {
+    await api(
+      'POST',
+      `/api/databases/${state.currentDbId}/tables/${encodeURIComponent(state.currentTable)}/rows`,
+      { values },
+    );
+  } catch (err) {
+    toast(err.message, 'error');
+    return;
+  }
+  $('add-row-modal').hidden = true;
+  toast('Row added', 'success');
+  await reloadTablesAndRows();
 }
 
-function needsConfirm(sql) {
-  if (/^\s*(DROP|ALTER|TRUNCATE)\b/im.test(sql)) return true;
-  if (/\b(DELETE|UPDATE)\b/i.test(sql) && !/\bWHERE\b/i.test(sql)) return true;
-  return false;
-}
+// ---------- export downloads ----------
 
-async function runQuery() {
+async function downloadExport(format) {
   if (!state.currentDbId) {
     toast('Open a database first');
     return;
   }
-  const sql = $('sql-input').value;
-  if (!sql.trim()) return;
-  if (needsConfirm(sql) && !confirm('This statement changes or removes data without a filter. Run it?')) return;
+  if (format !== 'sqlite' && !state.currentTable) {
+    toast('Select a table first');
+    return;
+  }
+  const params = new URLSearchParams({ format });
+  if (format !== 'sqlite') params.set('table', state.currentTable);
+  let res;
   try {
-    const result = await api('POST', `/api/databases/${state.currentDbId}/query`, { sql });
-    renderQueryResult(result);
+    res = await fetch(`/api/databases/${state.currentDbId}/export?${params.toString()}`, {
+      headers: { 'x-token': token },
+    });
   } catch (err) {
-    toast(err.message);
+    toast(err.message, 'error');
+    return;
   }
-}
-
-function renderQueryResult(response) {
-  const out = $('query-result');
-  out.innerHTML = '';
-  const results = response.results ?? [];
-  const totalChanges = results.reduce((sum, r) => sum + (r.changes ?? 0), 0);
-  const totalMs = Math.round(results.reduce((sum, r) => sum + (r.elapsedMs ?? 0), 0) * 10) / 10;
-
-  const summary = document.createElement('div');
-  summary.className = 'summary';
-  summary.textContent = `${results.length} statement${results.length === 1 ? '' : 's'} · ${totalChanges} changes · ${totalMs} ms`;
-  out.append(summary);
-
-  if (response.error) {
-    const block = document.createElement('div');
-    block.className = 'error-block';
-    const stmt = document.createElement('div');
-    stmt.textContent = response.error.statement;
-    const message = document.createElement('div');
-    message.textContent = response.error.message;
-    block.append(stmt, message);
-    out.append(block);
-  }
-
-  const tabular = results.filter((r) => Array.isArray(r.columns) && r.columns.length > 0);
-  if (tabular.length === 0) return;
-
-  let index = 0;
-  const gridBox = document.createElement('div');
-  const renderSelected = () => {
-    const result = tabular[index];
-    gridBox.innerHTML = '';
-    if (result.truncated) {
-      const notice = document.createElement('div');
-      notice.className = 'notice';
-      notice.textContent = 'Result truncated to the first 5000 rows.';
-      gridBox.append(notice);
+  if (!res.ok) {
+    let message = `download failed (${res.status})`;
+    try {
+      const body = await res.json();
+      message = body?.error?.message ?? message;
+    } catch {
+      // keep the fallback message
     }
-    const wrap = document.createElement('div');
-    wrap.className = 'grid-wrap';
-    gridBox.append(wrap);
-    renderGrid(wrap, {
-      columns: result.columns.map((name) => ({ name, type: '', pk: 0 })),
-      rows: result.rows.map((row) => result.columns.map((name) => row[name])),
-      keys: null,
-      editable: false,
-      editableBy: null,
-    });
-  };
-
-  if (tabular.length > 1) {
-    const select = document.createElement('select');
-    tabular.forEach((result, i) => {
-      const option = document.createElement('option');
-      option.value = String(i);
-      option.textContent = `Result ${i + 1} (${result.rows.length} row${result.rows.length === 1 ? '' : 's'})`;
-      select.append(option);
-    });
-    select.addEventListener('change', () => {
-      index = Number(select.value);
-      renderSelected();
-    });
-    out.append(select);
+    toast(message, 'error');
+    return;
   }
-  renderSelected();
-  out.append(gridBox);
+  const disposition = res.headers.get('content-disposition') ?? '';
+  const match = disposition.match(/filename="([^"]+)"/);
+  const db = currentDb();
+  const base = format === 'sqlite' ? (db ? db.name.replace(/\.[^.]+$/, '') : 'export') : state.currentTable;
+  const filename = match ? match[1] : `${base}-export.${format}`;
+  const blob = await res.blob();
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = filename;
+  document.body.append(link);
+  link.click();
+  link.remove();
+  URL.revokeObjectURL(url);
+  toast(`Downloaded ${filename}`, 'success');
 }
 
-// ---------- open modal ----------
+// ---------- tabs ----------
+
+function showTab(tab) {
+  state.tab = tab;
+  const browseLike = tab === 'browse' || tab === 'sql';
+  $('view-browse').hidden = !browseLike;
+  $('view-schema').hidden = tab !== 'schema';
+  $('view-export').hidden = tab !== 'export';
+  for (const name of ['browse', 'sql', 'schema', 'export']) {
+    $(`tab-${name}`).classList.toggle('active', name === tab);
+  }
+  if (consoleApi) {
+    if (tab === 'sql') consoleApi.expand();
+    else if (tab === 'browse') consoleApi.restore();
+  }
+  if (tab === 'schema') {
+    loadSchemaView().catch((err) => toast(err.message, 'error'));
+  }
+}
+
+async function loadSchemaView() {
+  $('schema-title').textContent = state.currentTable ? `Table Schema: ${state.currentTable}` : 'Table Schema';
+  $('schema-cols-body').innerHTML = '';
+  $('schema-indexes-wrap').hidden = true;
+  $('schema-triggers-wrap').hidden = true;
+  $('schema-ddl').textContent = state.currentTable
+    ? 'Schema view is not wired yet.'
+    : 'Select a table to see its schema.';
+}
+
+// ---------- open file dialog ----------
 
 async function listDir(dir) {
   const query = dir ? `?dir=${encodeURIComponent(dir)}` : '';
@@ -364,7 +745,7 @@ async function listDir(dir) {
   try {
     res = await api('GET', `/api/files${query}`);
   } catch (err) {
-    toast(err.message);
+    toast(err.message, 'error');
     return;
   }
   renderDir(res);
@@ -375,6 +756,9 @@ function renderDir(res) {
   $('path-input').value = res.dir;
   const list = $('dir-list');
   list.innerHTML = '';
+  if (res.entries.length === 0) {
+    list.append(emptyItem('Empty directory'));
+  }
   for (const entry of res.entries) {
     const li = document.createElement('li');
     const name = document.createElement('span');
@@ -385,11 +769,11 @@ function renderDir(res) {
     li.append(name, kind);
     if (entry.isDir) {
       li.addEventListener('click', () => {
-        listDir(entry.path).catch((err) => toast(err.message));
+        listDir(entry.path).catch((err) => toast(err.message, 'error'));
       });
     } else if (OPENABLE.has(entry.kind)) {
       li.addEventListener('click', () => {
-        openPath(entry.path).catch((err) => toast(err.message));
+        openPath(entry.path).catch((err) => toast(err.message, 'error'));
       });
     } else {
       li.classList.add('dimmed');
@@ -400,7 +784,7 @@ function renderDir(res) {
 
 function showOpenModal() {
   $('open-modal').hidden = false;
-  listDir(state.dir?.dir ?? null).catch((err) => toast(err.message));
+  listDir(state.dir?.dir ?? null).catch((err) => toast(err.message, 'error'));
 }
 
 async function openPath(path) {
@@ -420,7 +804,7 @@ async function openPath(path) {
         return;
       }
     }
-    toast(err.message);
+    toast(err.message, 'error');
     return;
   }
   $('open-modal').hidden = true;
@@ -439,75 +823,7 @@ async function openPath(path) {
   }
 }
 
-// ---------- export ----------
-
-function dirOf(path) {
-  const index = Math.max(path.lastIndexOf('/'), path.lastIndexOf('\\'));
-  return index === -1 ? '' : path.slice(0, index);
-}
-
-function baseOf(path) {
-  const index = Math.max(path.lastIndexOf('/'), path.lastIndexOf('\\'));
-  return index === -1 ? path : path.slice(index + 1);
-}
-
-function joinPath(dir, name) {
-  if (dir === '') return name;
-  const separator = dir.includes('\\') && !dir.includes('/') ? '\\' : '/';
-  return `${dir}${dir.endsWith('/') || dir.endsWith('\\') ? '' : separator}${name}`;
-}
-
-function defaultExportPath(format) {
-  const db = currentDb();
-  if (!db) return `export.${format}`;
-  const source = db.sourcePath || db.path;
-  const dir = dirOf(source);
-  const base = baseOf(source).replace(/\.[^.]+$/, '');
-  return joinPath(dir, `${base}-export.${format}`);
-}
-
-function showExportModal() {
-  if (!state.currentDbId) {
-    toast('Open a database first');
-    return;
-  }
-  const select = $('export-table');
-  select.innerHTML = '';
-  for (const table of state.tables) {
-    const option = document.createElement('option');
-    option.value = table.name;
-    option.textContent = table.name;
-    select.append(option);
-  }
-  if (state.currentTable) select.value = state.currentTable;
-  updateExportFormat();
-  $('export-modal').hidden = false;
-}
-
-function updateExportFormat() {
-  const format = $('export-format').value;
-  $('export-table-row').hidden = format === 'sqlite';
-  $('export-path').value = defaultExportPath(format);
-}
-
-async function doExport(overwrite) {
-  const format = $('export-format').value;
-  const body = { format, path: $('export-path').value, overwrite };
-  if (format !== 'sqlite') body.table = $('export-table').value;
-  try {
-    const res = await api('POST', `/api/databases/${state.currentDbId}/export`, body);
-    $('export-modal').hidden = true;
-    toast(`Exported ${res.path} (${res.bytes} bytes)`);
-  } catch (err) {
-    if (err.status === 409 && !overwrite && confirm('Overwrite existing file?')) {
-      await doExport(true);
-      return;
-    }
-    toast(err.message);
-  }
-}
-
-// ---------- header actions ----------
+// ---------- reimport / close ----------
 
 async function reimportCurrent() {
   const db = currentDb();
@@ -520,20 +836,12 @@ async function reimportCurrent() {
   try {
     await api('POST', `/api/databases/${state.currentDbId}/reimport`);
   } catch (err) {
-    toast(err.message);
+    toast(err.message, 'error');
     return;
   }
   const previous = state.currentTable;
-  state.tables = await api('GET', `/api/databases/${state.currentDbId}/tables`);
-  if (previous && state.tables.some((t) => t.name === previous)) {
-    await selectTable(previous);
-  } else if (state.tables.length > 0) {
-    await selectTable(state.tables[0].name);
-  } else {
-    renderTables();
-    clearGrid();
-  }
-  toast('Re-imported from the source file');
+  await loadTablesWith(previous);
+  toast('Re-imported from the source file', 'success');
 }
 
 async function closeCurrent() {
@@ -543,104 +851,269 @@ async function closeCurrent() {
   try {
     await api('DELETE', `/api/databases/${db.id}`);
   } catch (err) {
-    toast(err.message);
+    toast(err.message, 'error');
     return;
   }
-  state.currentDbId = null;
-  state.currentTable = null;
-  state.tables = [];
   await refreshDbs(null);
+}
+
+async function loadTablesWith(previous) {
+  state.tables = await api('GET', `/api/databases/${state.currentDbId}/tables`);
+  const names = state.tables.map((t) => t.name);
+  if (previous && names.includes(previous)) {
+    state.currentTable = previous;
+    renderSidebar();
+    await loadRows();
+  } else if (names.length > 0) {
+    await selectTable(names[0]);
+  } else {
+    state.currentTable = null;
+    renderSidebar();
+    clearGrid();
+  }
+}
+
+// ---------- settings, theme, sidebar, search ----------
+
+function applyTheme(theme) {
+  const dark = theme !== 'light';
+  document.documentElement.classList.toggle('dark', dark);
+  $('theme-icon').setAttribute('href', dark ? '#i-sun' : '#i-moon');
+  $('settings-theme').value = dark ? 'dark' : 'light';
+  setStored(KEYS.theme, dark ? 'dark' : 'light');
+}
+
+function applySidebar(shown) {
+  $('sidebar').classList.toggle('hidden', !shown);
+  setStored(KEYS.sidebar, shown ? 'shown' : 'hidden');
+}
+
+function setPageSize(size) {
+  const value = PAGE_SIZES.includes(Number(size)) ? Number(size) : 200;
+  state.page.limit = value;
+  state.page.offset = 0;
+  setStored(KEYS.pageSize, value);
+  $('settings-page-size').value = String(value);
+  loadRows().catch((err) => toast(err.message, 'error'));
+}
+
+function openSettings() {
+  $('settings-theme').value = document.documentElement.classList.contains('dark') ? 'dark' : 'light';
+  $('settings-page-size').value = String(state.page.limit);
+  $('settings-mask-default').checked = Boolean(getStored(KEYS.maskDefault, false));
+  $('settings-modal').hidden = false;
 }
 
 // ---------- wiring ----------
 
+function closeAllMenus() {
+  $('export-menu').hidden = true;
+  $('columns-menu').hidden = true;
+}
+
 function wire() {
-  $('db-select').addEventListener('change', (event) => {
-    const id = event.target.value;
-    if (!id) {
-      state.currentDbId = null;
-      state.currentTable = null;
-      state.tables = [];
-      renderTables();
-      clearGrid();
-      return;
-    }
-    selectDb(id).catch((err) => toast(err.message));
-  });
-
-  $('prev-page').addEventListener('click', () => {
-    state.page.offset = Math.max(0, state.page.offset - state.page.limit);
-    loadRows().catch((err) => toast(err.message));
-  });
-  $('next-page').addEventListener('click', () => {
-    state.page.offset += state.page.limit;
-    loadRows().catch((err) => toast(err.message));
-  });
-  $('where-input').addEventListener('keydown', (event) => {
-    if (event.key !== 'Enter') return;
-    state.page.where = $('where-input').value;
-    state.page.offset = 0;
-    loadRows().catch((err) => toast(err.message));
-  });
-  $('refresh-btn').addEventListener('click', () => {
-    loadRows().catch((err) => toast(err.message));
-  });
-  $('add-row-btn').addEventListener('click', () => {
-    addRow().catch((err) => toast(err.message));
-  });
-  $('delete-rows-btn').addEventListener('click', () => {
-    deleteSelected().catch((err) => toast(err.message));
-  });
-  $('export-btn').addEventListener('click', showExportModal);
-  $('reimport-btn').addEventListener('click', () => {
-    reimportCurrent().catch((err) => toast(err.message));
-  });
-  $('close-db-btn').addEventListener('click', () => {
-    closeCurrent().catch((err) => toast(err.message));
-  });
-
   $('open-btn').addEventListener('click', showOpenModal);
+  $('connections-add').addEventListener('click', showOpenModal);
+  $('export-import-btn').addEventListener('click', showOpenModal);
   $('open-cancel').addEventListener('click', () => {
     $('open-modal').hidden = true;
   });
   $('up-btn').addEventListener('click', () => {
-    if (state.dir) listDir(state.dir.parent).catch((err) => toast(err.message));
+    if (state.dir) listDir(state.dir.parent).catch((err) => toast(err.message, 'error'));
   });
   $('open-confirm').addEventListener('click', () => {
     const path = $('path-input').value.trim();
-    if (path !== '') openPath(path).catch((err) => toast(err.message));
+    if (path !== '') openPath(path).catch((err) => toast(err.message, 'error'));
   });
   $('path-input').addEventListener('keydown', (event) => {
-    if (event.key === 'Enter') $('open-confirm').click();
-  });
-
-  $('tab-browse').addEventListener('click', () => showTab('browse'));
-  $('tab-query').addEventListener('click', () => showTab('query'));
-  $('run-btn').addEventListener('click', () => {
-    runQuery().catch((err) => toast(err.message));
-  });
-  $('sql-input').addEventListener('keydown', (event) => {
-    if (event.key === 'Enter' && (event.ctrlKey || event.metaKey)) {
+    if (event.key === 'Enter') {
       event.preventDefault();
-      runQuery().catch((err) => toast(err.message));
+      $('open-confirm').click();
     }
   });
 
-  $('export-format').addEventListener('change', updateExportFormat);
-  $('export-cancel').addEventListener('click', () => {
-    $('export-modal').hidden = true;
+  $('reimport-btn').addEventListener('click', () => {
+    reimportCurrent().catch((err) => toast(err.message, 'error'));
   });
-  $('export-confirm').addEventListener('click', () => {
-    doExport(false).catch((err) => toast(err.message));
+  $('close-db-btn').addEventListener('click', () => {
+    closeCurrent().catch((err) => toast(err.message, 'error'));
+  });
+
+  $('tables-add').addEventListener('click', () => {
+    if (!consoleApi) return;
+    consoleApi.setSql('CREATE TABLE new_table (\n  id INTEGER PRIMARY KEY,\n  name TEXT\n);\n');
+    consoleApi.focus();
+  });
+
+  for (const name of ['browse', 'sql', 'schema', 'export']) {
+    $(`tab-${name}`).addEventListener('click', () => showTab(name));
+  }
+
+  $('where-input').addEventListener('input', () => {
+    $('where-clear').hidden = $('where-input').value === '';
+    clearTimeout(state.whereTimer);
+    state.whereTimer = setTimeout(() => applyWhere($('where-input').value), 300);
+  });
+  $('where-input').addEventListener('keydown', (event) => {
+    if (event.key !== 'Enter') return;
+    event.preventDefault();
+    clearTimeout(state.whereTimer);
+    applyWhere($('where-input').value);
+  });
+  $('where-clear').addEventListener('click', () => {
+    $('where-input').value = '';
+    $('where-clear').hidden = true;
+    clearTimeout(state.whereTimer);
+    applyWhere('');
+    $('where-input').focus();
+  });
+
+  $('add-filter-btn').addEventListener('click', addFilterTemplate);
+
+  $('refresh-btn').addEventListener('click', () => {
+    reloadTablesAndRows().catch((err) => toast(err.message, 'error'));
+  });
+  $('add-row-btn').addEventListener('click', () => {
+    openAddRow().catch((err) => toast(err.message, 'error'));
+  });
+  $('delete-selected-btn').addEventListener('click', () => {
+    deleteSelected().catch((err) => toast(err.message, 'error'));
+  });
+
+  $('page-prev').addEventListener('click', () => {
+    state.page.offset = Math.max(0, state.page.offset - state.page.limit);
+    loadRows().catch((err) => toast(err.message, 'error'));
+  });
+  $('page-next').addEventListener('click', () => {
+    state.page.offset += state.page.limit;
+    loadRows().catch((err) => toast(err.message, 'error'));
+  });
+
+  $('mask-toggle').addEventListener('click', () => setMask(!state.mask));
+
+  $('export-menu-btn').addEventListener('click', (event) => {
+    event.stopPropagation();
+    const menu = $('export-menu');
+    const wasHidden = menu.hidden;
+    closeAllMenus();
+    menu.hidden = !wasHidden;
+  });
+  $('columns-menu-btn').addEventListener('click', (event) => {
+    event.stopPropagation();
+    const menu = $('columns-menu');
+    const wasHidden = menu.hidden;
+    closeAllMenus();
+    menu.hidden = !wasHidden;
+  });
+  for (const item of $('export-menu').querySelectorAll('button[data-format]')) {
+    item.addEventListener('click', () => {
+      closeAllMenus();
+      downloadExport(item.dataset.format).catch((err) => toast(err.message, 'error'));
+    });
+  }
+  for (const id of ['export-csv', 'export-json', 'export-sql', 'export-sqlite']) {
+    $(id).addEventListener('click', () => {
+      downloadExport(id.replace('export-', '')).catch((err) => toast(err.message, 'error'));
+    });
+  }
+
+  document.addEventListener('click', (event) => {
+    if (!event.target.closest('.menu-wrap')) closeAllMenus();
+  });
+
+  $('add-row-form').addEventListener('submit', (event) => {
+    submitAddRow(event).catch((err) => toast(err.message, 'error'));
+  });
+  for (const id of ['add-row-cancel', 'add-row-close']) {
+    $(id).addEventListener('click', () => {
+      $('add-row-modal').hidden = true;
+    });
+  }
+
+  $('settings-btn').addEventListener('click', openSettings);
+  $('settings-close').addEventListener('click', () => {
+    $('settings-modal').hidden = true;
+  });
+  $('settings-theme').addEventListener('change', () => applyTheme($('settings-theme').value));
+  $('settings-page-size').addEventListener('change', () => setPageSize($('settings-page-size').value));
+  $('settings-mask-default').addEventListener('change', () => {
+    const checked = $('settings-mask-default').checked;
+    setStored(KEYS.maskDefault, checked);
+    setMask(checked);
+  });
+
+  $('theme-toggle').addEventListener('click', () => {
+    applyTheme(document.documentElement.classList.contains('dark') ? 'light' : 'dark');
+  });
+  $('sidebar-toggle').addEventListener('click', () => {
+    applySidebar($('sidebar').classList.contains('hidden'));
+  });
+
+  $('global-search').addEventListener('input', () => {
+    state.filter = $('global-search').value.trim().toLowerCase();
+    renderSidebar();
+  });
+  $('global-search').addEventListener('keydown', (event) => {
+    if (event.key !== 'Escape') return;
+    $('global-search').value = '';
+    state.filter = '';
+    renderSidebar();
+    $('global-search').blur();
   });
 
   document.addEventListener('keydown', (event) => {
-    if (event.key !== 'Escape') return;
-    if (!$('open-modal').hidden) $('open-modal').hidden = true;
-    if (!$('export-modal').hidden) $('export-modal').hidden = true;
+    if (event.key === 'Escape') {
+      closeAllMenus();
+      for (const id of ['open-modal', 'add-row-modal', 'settings-modal']) $(id).hidden = true;
+    }
+    if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'k') {
+      event.preventDefault();
+      $('global-search').focus();
+    }
   });
+
+  for (const id of ['open-modal', 'add-row-modal', 'settings-modal']) {
+    $(id).addEventListener('mousedown', (event) => {
+      if (event.target === $(id)) $(id).hidden = true;
+    });
+  }
 }
 
-initToken();
-wire();
-refreshDbs().catch((err) => toast(err.message));
+function applyWhere(value) {
+  state.page.where = value;
+  state.page.offset = 0;
+  loadRows().catch((err) => toast(err.message, 'error'));
+}
+
+function addFilterTemplate() {
+  const data = state.rows;
+  if (!data || data.columns.length === 0) return;
+  const column = data.columns.find((c) => /char|text/i.test(c.type || '')) ?? data.columns[0];
+  const input = $('where-input');
+  input.value = `${column.name} LIKE '%%'`;
+  const quote = input.value.indexOf("'");
+  $('where-clear').hidden = false;
+  clearTimeout(state.whereTimer);
+  input.focus();
+  input.setSelectionRange(quote + 1, input.value.length - 1);
+}
+
+function boot() {
+  state.mask = Boolean(getStored(KEYS.mask, getStored(KEYS.maskDefault, false)));
+  const storedSize = Number(getStored(KEYS.pageSize, 200));
+  state.page.limit = PAGE_SIZES.includes(storedSize) ? storedSize : 200;
+  const saved = getStored(KEYS.saved, []);
+  state.saved = Array.isArray(saved) ? saved : [];
+  const history = getStored(KEYS.history, []);
+  state.history = Array.isArray(history) ? history : [];
+  wire();
+  applyTheme(getStored(KEYS.theme, 'dark'));
+  if (getStored(KEYS.sidebar, 'shown') === 'hidden') $('sidebar').classList.add('hidden');
+  updateMaskUi();
+  updateHeader();
+  renderSidebar();
+  clearGrid();
+  refreshDbs().catch((err) => toast(err.message, 'error'));
+}
+
+boot();

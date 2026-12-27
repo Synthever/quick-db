@@ -1,3 +1,6 @@
+import { icon } from './icons.js';
+import { isSensitiveColumn, maskValue, typeLabel } from './mask.js';
+
 let activeMenu = null;
 let menuListener = null;
 
@@ -17,7 +20,8 @@ function showContextMenu(event, key, column, onSetNull) {
   const menu = document.createElement('div');
   menu.className = 'context-menu';
   const item = document.createElement('button');
-  item.textContent = `Set NULL`;
+  item.type = 'button';
+  item.textContent = 'Set NULL';
   item.addEventListener('click', () => {
     closeContextMenu();
     onSetNull(key, column);
@@ -31,12 +35,6 @@ function showContextMenu(event, key, column, onSetNull) {
     if (!menu.contains(ev.target)) closeContextMenu();
   };
   document.addEventListener('mousedown', menuListener);
-}
-
-function cellText(value) {
-  if (value === null || value === undefined) return '';
-  if (typeof value === 'object' && value.$blob) return '';
-  return String(value);
 }
 
 function beginEdit(td, { value, key, column, onEdit }) {
@@ -70,15 +68,37 @@ function beginEdit(td, { value, key, column, onEdit }) {
   input.addEventListener('blur', () => finish(true));
 }
 
-export function renderGrid(
-  container,
-  { columns, rows, keys, editable, editableBy, sort = null, selected = null, onSort, onEdit, onSetNull, onToggle },
-) {
+export function renderGrid(container, options) {
+  const {
+    columns,
+    rows,
+    keys,
+    editable,
+    sort = null,
+    selected = null,
+    hidden = null,
+    mask = false,
+    onSort,
+    onEdit,
+    onSetNull,
+    onToggle,
+  } = options;
+
   container.innerHTML = '';
+  if (!columns || columns.length === 0) {
+    const empty = document.createElement('div');
+    empty.className = 'grid-empty';
+    empty.textContent = 'No columns to show.';
+    container.append(empty);
+    return;
+  }
+
+  const visible = columns.filter((column) => !(hidden && hidden.has(column.name)));
+  const selectable = Array.isArray(keys);
+
   const table = document.createElement('table');
   table.className = 'grid';
 
-  const selectable = Array.isArray(keys);
   const thead = document.createElement('thead');
   const headRow = document.createElement('tr');
   const boxes = [];
@@ -101,22 +121,31 @@ export function renderGrid(
     headRow.append(th);
   }
 
-  for (const column of columns) {
+  for (const column of visible) {
     const th = document.createElement('th');
-    const label = document.createElement('span');
-    label.textContent = column.name;
-    th.append(label);
-    if (column.pk) th.title = 'primary key';
-    if (sort && sort.column === column.name) {
-      const arrow = document.createElement('span');
-      arrow.className = 'arrow';
-      arrow.textContent = sort.dir === 'desc' ? ' ↓' : ' ↑';
-      th.append(arrow);
+    const inner = document.createElement('div');
+    inner.className = 'th-inner';
+    const name = document.createElement('span');
+    name.textContent = column.name;
+    inner.append(name);
+    const badge = typeLabel(column.type);
+    if (badge !== '') {
+      const type = document.createElement('span');
+      type.className = 'type-badge';
+      type.textContent = badge;
+      inner.append(type);
     }
     if (onSort) {
+      const sorted = Boolean(sort && sort.column === column.name);
+      if (sorted) th.classList.add('sorted');
+      const arrow = icon(sorted ? (sort.dir === 'desc' ? 'arrow-down' : 'arrow-up') : 'arrow-up-down', 'icon sort-icon');
+      inner.append(arrow);
       th.classList.add('sortable');
+      th.title = 'Sort by this column';
       th.addEventListener('click', () => onSort(column.name));
     }
+    if (column.pk) th.title = `${th.title ? `${th.title} — ` : ''}primary key`;
+    th.append(inner);
     headRow.append(th);
   }
   thead.append(headRow);
@@ -125,6 +154,7 @@ export function renderGrid(
   rows.forEach((row, rowIndex) => {
     const tr = document.createElement('tr');
     const key = selectable ? keys[rowIndex] : null;
+    if (selectable && selected && selected.has(key)) tr.classList.add('selected');
     if (selectable) {
       const td = document.createElement('td');
       td.className = 'sel';
@@ -132,30 +162,37 @@ export function renderGrid(
       box.type = 'checkbox';
       box.checked = selected ? selected.has(key) : false;
       box.addEventListener('change', () => {
+        tr.classList.toggle('selected', box.checked);
         if (onToggle) onToggle(key, box.checked);
       });
       boxes.push(box);
       td.append(box);
       tr.append(td);
     }
-    columns.forEach((column, columnIndex) => {
-      const value = row[columnIndex];
+    for (const column of visible) {
+      const index = columns.indexOf(column);
+      const value = row[index];
       const td = document.createElement('td');
       td.tabIndex = 0;
-      const isBlob = value !== null && typeof value === 'object' && Boolean(value.$blob);
+      const blob = value !== null && typeof value === 'object' && Boolean(value.$blob);
+      const masked = mask && !blob && value !== null && isSensitiveColumn(column.name);
       if (value === null) {
         td.className = 'null';
         td.textContent = 'NULL';
-      } else if (isBlob) {
+      } else if (blob) {
         td.className = 'blob';
         td.textContent = `[BLOB ${value.$blob.bytes}]`;
+      } else if (masked) {
+        td.className = 'masked';
+        td.textContent = maskValue(value);
+        td.title = 'Masked column — turn masking off to edit';
       } else if (typeof value === 'number') {
         td.className = 'num';
         td.textContent = String(value);
       } else {
         td.textContent = String(value);
       }
-      if (editable && onEdit && !isBlob) {
+      if (editable && onEdit && !blob && !masked) {
         td.classList.add('editable');
         const startEdit = () => beginEdit(td, { value, key, column: column.name, onEdit });
         td.addEventListener('dblclick', startEdit);
@@ -173,13 +210,10 @@ export function renderGrid(
         }
       }
       tr.append(td);
-    });
+    }
     tbody.append(tr);
   });
 
   table.append(thead, tbody);
   container.append(table);
-  if (editableBy === 'pk') table.title = 'rows are keyed by primary key';
 }
-
-export { cellText };
