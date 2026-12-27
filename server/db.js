@@ -54,6 +54,50 @@ export function tableColumns(conn, name) {
     .map((c) => ({ name: c.name, type: c.type ?? '', pk: c.pk }));
 }
 
+export function tableSchema(conn, name) {
+  const meta = resolveTable(conn, name);
+  const identity = tableIdentity(conn, name);
+  const columns = conn
+    .prepare('SELECT * FROM pragma_table_info(?)')
+    .all(name)
+    .map((c) => ({
+      name: c.name,
+      type: c.type ?? '',
+      notnull: c.notnull === 1,
+      defaultValue: c.dflt_value ?? null,
+      pk: c.pk,
+    }));
+  const ddl = conn.prepare('SELECT sql FROM sqlite_master WHERE name = ? AND type = ?').get(name, meta.type)?.sql ?? null;
+  const indexes =
+    meta.type === 'table'
+      ? conn
+          .prepare("SELECT name, sql FROM sqlite_master WHERE type = 'index' AND tbl_name = ? AND sql IS NOT NULL ORDER BY name")
+          .all(name)
+          .map((row) => ({
+            name: row.name,
+            sql: row.sql,
+            columns: conn
+              .prepare('SELECT name FROM pragma_index_info(?) ORDER BY seqno')
+              .all(row.name)
+              .map((c) => c.name ?? '(expression)'),
+          }))
+      : [];
+  const triggers = conn
+    .prepare("SELECT name, sql FROM sqlite_master WHERE type = 'trigger' AND tbl_name = ? ORDER BY name")
+    .all(name)
+    .map((row) => ({ name: row.name, sql: row.sql }));
+  return {
+    name,
+    type: meta.type,
+    editable: identity.editable,
+    editableBy: identity.editableBy,
+    columns,
+    ddl,
+    indexes,
+    triggers,
+  };
+}
+
 export function encodeCell(value) {
   if (value === null || value === undefined) return null;
   if (typeof value === 'bigint') return Number(value);

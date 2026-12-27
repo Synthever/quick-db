@@ -4,7 +4,7 @@ import { dirname, join, resolve } from 'node:path';
 import { sendJson, readJson } from './http.js';
 import { HttpError } from './errors.js';
 import { detectKind } from './detect.js';
-import { listTables, tableRows, updateRow, insertRow, deleteRows, runQuery } from './db.js';
+import { listTables, tableRows, updateRow, insertRow, deleteRows, runQuery, tableSchema } from './db.js';
 import { backupBeforeWrite } from './backup.js';
 import { exportData } from './export.js';
 
@@ -75,6 +75,11 @@ export function registerApi(router, { registry, dataDir }) {
   router.add('GET', '/api/databases/:id/tables', async (req, res, params) => {
     const entry = registry.get(params.id);
     sendJson(res, 200, listTables(entry.conn));
+  });
+
+  router.add('GET', '/api/databases/:id/tables/:name/schema', async (req, res, params) => {
+    const entry = registry.get(params.id);
+    sendJson(res, 200, tableSchema(entry.conn, params.name));
   });
 
   router.add('GET', '/api/databases/:id/tables/:name/rows', async (req, res, params, url) => {
