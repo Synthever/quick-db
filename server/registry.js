@@ -9,6 +9,7 @@ import { ensureDataDirs } from './paths.js';
 import { importCsv } from './importer/csv.js';
 import { importJson } from './importer/json.js';
 import { importXlsx } from './importer/xlsx.js';
+import { importSql } from './importer/sql.js';
 import { sanitizeTableName, uniqueTableName } from './importer/common.js';
 
 const IMPORTERS = {
@@ -18,6 +19,8 @@ const IMPORTERS = {
   jsonl: (options) => importJson({ ...options, ndjson: true }),
   xlsx: (options) => importXlsx(options),
 };
+
+const IMPORTABLE = new Set([...Object.keys(IMPORTERS), 'sql']);
 
 function newId() {
   return randomBytes(4).toString('hex');
@@ -130,6 +133,13 @@ export function createRegistry({ dataDir }) {
   }
 
   async function runImport(conn, sourceKind, sourcePath) {
+    if (sourceKind === 'sql') {
+      const result = importSql({ filePath: sourcePath, conn });
+      if (result.okCount === 0) {
+        throw new HttpError(422, 'IMPORT_FAILED', 'no SQL statement could be imported', { failed: result.failed });
+      }
+      return { okCount: result.okCount, failed: result.failed };
+    }
     const importer = IMPORTERS[sourceKind];
     if (!importer) throw new HttpError(415, 'UNSUPPORTED', 'unsupported file type');
     const tableName = uniqueTableName(conn, sanitizeTableName(basename(sourcePath, extname(sourcePath))));
@@ -217,7 +227,7 @@ export function createRegistry({ dataDir }) {
       throw new HttpError(415, 'UNSUPPORTED', 'unsupported file type');
     }
     if (sourceKind === 'sqlite') return openDirect(path);
-    if (IMPORTERS[sourceKind]) return openWorking(path, sourceKind);
+    if (IMPORTABLE.has(sourceKind)) return openWorking(path, sourceKind);
     throw new HttpError(415, 'UNSUPPORTED', 'unsupported file type');
   }
 
