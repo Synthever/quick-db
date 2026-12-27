@@ -4,8 +4,10 @@ import { dirname, join, resolve } from 'node:path';
 import { sendJson, readJson } from './http.js';
 import { HttpError } from './errors.js';
 import { detectKind } from './detect.js';
-import { listTables, tableRows, updateRow, insertRow, deleteRows } from './db.js';
+import { listTables, tableRows, updateRow, insertRow, deleteRows, runQuery } from './db.js';
 import { backupBeforeWrite } from './backup.js';
+
+const WRITE_SQL = /\b(INSERT|UPDATE|DELETE|REPLACE|CREATE|DROP|ALTER|VACUUM|REINDEX)\b/i;
 
 function requireString(value, name) {
   if (typeof value !== 'string' || value.trim() === '') {
@@ -107,6 +109,14 @@ export function registerApi(router, { registry, dataDir }) {
     backupBeforeWrite(entry, { dataDir });
     const { changes } = updateRow(entry.conn, params.name, params.key, body.changes);
     sendJson(res, 200, { ok: true, changes });
+  });
+
+  router.add('POST', '/api/databases/:id/query', async (req, res, params) => {
+    const entry = registry.get(params.id);
+    const body = await readJson(req);
+    const sql = typeof body.sql === 'string' ? body.sql : '';
+    if (WRITE_SQL.test(sql)) backupBeforeWrite(entry, { dataDir });
+    sendJson(res, 200, runQuery(entry.conn, sql));
   });
 
   router.add('POST', '/api/databases/:id/reimport', async (req, res, params) => {

@@ -1,4 +1,5 @@
 import { HttpError } from './errors.js';
+import { splitStatements } from './sqlsplit.js';
 
 const NOT_EDITABLE = Object.freeze({ editable: false, editableBy: null, pkColumns: [] });
 
@@ -262,4 +263,49 @@ export function deleteRows(conn, name, keys) {
     throw err;
   }
   return { deleted };
+}
+
+function elapsed(started) {
+  return Math.round((performance.now() - started) * 10) / 10;
+}
+
+export function runQuery(conn, sql, { maxRows = 5000 } = {}) {
+  const statements = splitStatements(sql);
+  if (statements.length === 0) throw new HttpError(400, 'EMPTY_QUERY', 'no SQL statements');
+  const results = [];
+  for (let index = 0; index < statements.length; index++) {
+    const text = statements[index].text;
+    const started = performance.now();
+    try {
+      const stmt = conn.prepare(text);
+      const cols = stmt.columns();
+      if (cols.length > 0) {
+        const rows = [];
+        let truncated = false;
+        for (const record of stmt.iterate()) {
+          if (rows.length >= maxRows) {
+            truncated = true;
+            break;
+          }
+          const row = {};
+          for (const col of cols) row[col.name] = encodeCell(record[col.name]);
+          rows.push(row);
+        }
+        results.push({
+          statement: text,
+          columns: cols.map((c) => c.name),
+          rows,
+          truncated,
+          changes: 0,
+          elapsedMs: elapsed(started),
+        });
+      } else {
+        const result = stmt.run();
+        results.push({ statement: text, changes: Number(result.changes), elapsedMs: elapsed(started) });
+      }
+    } catch (err) {
+      return { results, error: { index, statement: text.slice(0, 200), message: err.message } };
+    }
+  }
+  return { results };
 }
