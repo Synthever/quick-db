@@ -1,6 +1,6 @@
 import { api } from './api.js';
 import { renderGrid } from './grid.js';
-import { KEYS, getStored, setStored } from './store.js';
+import { KEYS, getStored, setStored, normalizeSaved, normalizeHistory } from './store.js';
 
 const $ = (id) => document.getElementById(id);
 
@@ -78,8 +78,7 @@ export function initConsole({ getDbId, getMask, toast, onStoreChange }) {
   }
 
   function recordHistory(sql, ok) {
-    const history = getStored(KEYS.history, []);
-    const list = Array.isArray(history) ? history : [];
+    const list = normalizeHistory(getStored(KEYS.history, []));
     list.unshift({ sql, ok: Boolean(ok), at: new Date().toISOString() });
     setStored(KEYS.history, list.slice(0, HISTORY_LIMIT));
     onStoreChange();
@@ -191,8 +190,7 @@ export function initConsole({ getDbId, getMask, toast, onStoreChange }) {
     }
     const name = prompt('Query name');
     if (name === null || name.trim() === '') return;
-    const saved = getStored(KEYS.saved, []);
-    const list = Array.isArray(saved) ? saved : [];
+    const list = normalizeSaved(getStored(KEYS.saved, []));
     list.push({ id: randomId(), name: name.trim(), sql });
     setStored(KEYS.saved, list);
     toast('Query saved', 'success');

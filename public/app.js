@@ -3,7 +3,7 @@ import { icon } from './icons.js';
 import { renderGrid } from './grid.js';
 import { initConsole } from './console.js';
 import { renderSchema, clearSchema } from './schema.js';
-import { KEYS, getStored, setStored } from './store.js';
+import { KEYS, getStored, setStored, normalizeSaved, normalizeHistory } from './store.js';
 
 const $ = (id) => document.getElementById(id);
 const OPENABLE = new Set(['sqlite', 'sql', 'csv', 'tsv', 'json', 'jsonl', 'xlsx']);
@@ -287,10 +287,8 @@ async function refreshDbs(preferredId = state.currentDbId) {
 }
 
 function syncStoredLists() {
-  const saved = getStored(KEYS.saved, []);
-  state.saved = Array.isArray(saved) ? saved : [];
-  const history = getStored(KEYS.history, []);
-  state.history = Array.isArray(history) ? history : [];
+  state.saved = normalizeSaved(getStored(KEYS.saved, []));
+  state.history = normalizeHistory(getStored(KEYS.history, []));
   renderSidebar();
 }
 
@@ -1162,9 +1160,9 @@ function boot() {
   const storedSize = Number(getStored(KEYS.pageSize, 200));
   state.page.limit = PAGE_SIZES.includes(storedSize) ? storedSize : 200;
   const saved = getStored(KEYS.saved, []);
-  state.saved = Array.isArray(saved) ? saved : [];
+  state.saved = normalizeSaved(saved);
   const history = getStored(KEYS.history, []);
-  state.history = Array.isArray(history) ? history : [];
+  state.history = normalizeHistory(history);
   consoleApi = initConsole({
     getDbId: () => state.currentDbId,
     getMask: () => state.mask,

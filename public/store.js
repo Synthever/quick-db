@@ -26,3 +26,25 @@ export function setStored(key, value) {
     // storage disabled or full: settings are best-effort
   }
 }
+
+export function normalizeSaved(value) {
+  if (!Array.isArray(value)) return [];
+  return value
+    .filter((entry) => entry && typeof entry === 'object' && typeof entry.name === 'string' && typeof entry.sql === 'string')
+    .map((entry) => ({
+      id: typeof entry.id === 'string' ? entry.id : '',
+      name: entry.name,
+      sql: entry.sql,
+    }));
+}
+
+export function normalizeHistory(value) {
+  if (!Array.isArray(value)) return [];
+  return value
+    .filter((entry) => entry && typeof entry === 'object' && typeof entry.sql === 'string')
+    .map((entry) => ({
+      sql: entry.sql,
+      ok: Boolean(entry.ok),
+      at: typeof entry.at === 'string' ? entry.at : '',
+    }));
+}
