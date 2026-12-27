@@ -8,6 +8,7 @@ import { listTables } from './db.js';
 import { ensureDataDirs } from './paths.js';
 import { importCsv } from './importer/csv.js';
 import { importJson } from './importer/json.js';
+import { importXlsx } from './importer/xlsx.js';
 import { sanitizeTableName, uniqueTableName } from './importer/common.js';
 
 const IMPORTERS = {
@@ -15,6 +16,7 @@ const IMPORTERS = {
   tsv: (options) => importCsv({ ...options, delimiter: '\t' }),
   json: (options) => importJson({ ...options, ndjson: false }),
   jsonl: (options) => importJson({ ...options, ndjson: true }),
+  xlsx: (options) => importXlsx(options),
 };
 
 function newId() {
