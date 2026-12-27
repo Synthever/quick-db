@@ -4,7 +4,7 @@ import { dirname, join, resolve } from 'node:path';
 import { sendJson, readJson } from './http.js';
 import { HttpError } from './errors.js';
 import { detectKind } from './detect.js';
-import { listTables } from './db.js';
+import { listTables, tableRows } from './db.js';
 
 function requireString(value, name) {
   if (typeof value !== 'string' || value.trim() === '') {
@@ -59,6 +59,29 @@ export function registerApi(router, { registry, dataDir }) {
   router.add('GET', '/api/databases/:id/tables', async (req, res, params) => {
     const entry = registry.get(params.id);
     sendJson(res, 200, listTables(entry.conn));
+  });
+
+  router.add('GET', '/api/databases/:id/tables/:name/rows', async (req, res, params, url) => {
+    const entry = registry.get(params.id);
+    const q = url.searchParams;
+    const num = (key, fallback) => {
+      const raw = q.get(key);
+      if (raw === null || raw === '') return fallback;
+      const parsed = Number(raw);
+      return Number.isFinite(parsed) ? parsed : fallback;
+    };
+    const sort = q.get('sort');
+    sendJson(
+      res,
+      200,
+      tableRows(entry.conn, params.name, {
+        limit: num('limit', 200),
+        offset: num('offset', 0),
+        sort: sort === null || sort === '' ? null : sort,
+        dir: q.get('dir') === 'desc' ? 'desc' : 'asc',
+        where: q.get('where'),
+      }),
+    );
   });
 
   router.add('POST', '/api/databases/:id/reimport', async (req, res, params) => {
