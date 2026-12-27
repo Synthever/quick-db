@@ -6,6 +6,7 @@ import { HttpError } from './errors.js';
 import { detectKind } from './detect.js';
 import { listTables, tableRows, updateRow, insertRow, deleteRows, runQuery } from './db.js';
 import { backupBeforeWrite } from './backup.js';
+import { exportData } from './export.js';
 
 const WRITE_SQL = /\b(INSERT|UPDATE|DELETE|REPLACE|CREATE|DROP|ALTER|VACUUM|REINDEX)\b/i;
 
@@ -117,6 +118,24 @@ export function registerApi(router, { registry, dataDir }) {
     const sql = typeof body.sql === 'string' ? body.sql : '';
     if (WRITE_SQL.test(sql)) backupBeforeWrite(entry, { dataDir });
     sendJson(res, 200, runQuery(entry.conn, sql));
+  });
+
+  router.add('POST', '/api/databases/:id/export', async (req, res, params) => {
+    const entry = registry.get(params.id);
+    const body = await readJson(req);
+    sendJson(
+      res,
+      200,
+      await exportData({
+        conn: entry.conn,
+        registry,
+        dataDir,
+        format: body.format,
+        table: body.table,
+        path: body.path,
+        overwrite: body.overwrite === true,
+      }),
+    );
   });
 
   router.add('POST', '/api/databases/:id/reimport', async (req, res, params) => {
