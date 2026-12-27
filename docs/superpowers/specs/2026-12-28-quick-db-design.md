@@ -256,6 +256,9 @@ translator never rewrites `INSERT` values.
 
 ## UI
 
+> Superseded by `2026-12-28-quick-db-redesign-design.md` (UI only; the API,
+> import and export sections of this document still apply).
+
 One page, three regions:
 
 ```

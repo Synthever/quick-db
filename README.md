@@ -33,11 +33,21 @@ Import source files are never modified. A working copy can be re-imported from i
 
 ## What you can do
 
-- Browse a table with paging (200 rows per page), sorting by clicking a header, and an optional `WHERE` filter.
-- Double-click a cell to edit it, press Enter to save and Esc to cancel. Right-click a cell to set it to `NULL`.
-- Add a row with `+ Row`, delete checked rows with `Delete`.
-- Run multi-statement SQL in the Query tab (Ctrl+Enter runs it). Results are capped at 5000 rows per statement and execution stops at the first error.
-- Export a table as CSV or JSON, the database as SQL, or a snapshot as a SQLite file. Export refuses the open database, any import source, the app data directory, and an existing file unless you confirm the overwrite.
+The UI is a single page with a header, a sidebar and a docked SQL console:
+
+- Header: breadcrumb of the open connection, a `Connected` pill, Open File, Re-import (working copies only), Close, a global search that filters the sidebar lists, a light/dark theme toggle and a sidebar toggle.
+- Sidebar: open connections, the tables with row counts, views, saved queries, recent query history and Settings.
+- Tabs: Browse Data, SQL Query (the same grid with the console expanded), Schema & Indexes and Export / Import.
+- Browse Data: click a column header to sort; type in the WHERE box and it applies after a pause or on Enter; Add Filter fills the box with `<column> LIKE '%%'`; hide columns from the Columns menu; the mask toggle hides values of sensitive columns (phone, NIK, email, address, and similar) in both grids; tick rows and click Delete Selected to remove them.
+- Edit a cell by double-clicking it (Enter saves, Esc cancels); right-click a cell to set it to `NULL`. Add Row opens a dialog with one field per column and a `NULL` checkbox; an empty field leaves the column to its SQLite default.
+- SQL console: Run (Ctrl+Enter) executes the statements in order and stops at the first error; results are capped at 5000 rows per statement; Format, Clear, Save query, collapse and drag-to-resize are in the console header. DROP, ALTER, TRUNCATE and unfiltered UPDATE/DELETE ask for confirmation.
+- Schema & Indexes: columns with type, nullability and default, the indexes and triggers, the DDL statement and Copy DDL.
+- Export / Import: download CSV, JSON, SQL or a SQLite snapshot of the open database; Import file opens the file picker.
+- Settings: theme, rows per page (100/200/500) and whether sensitive columns start masked. Saved queries, history, theme, page size and console size stay in the browser's localStorage.
+
+Export refuses the open database, any import source and the app data directory, and asks before overwriting an existing file. `POST /api/databases/:id/export` writes to a path; `GET /api/databases/:id/export?format=&table=` streams the same export as a browser download.
+
+Fonts (Inter, JetBrains Mono, SIL OFL) are vendored in `public/fonts`; nothing loads from the network at runtime.
 
 ## Data directory
 
