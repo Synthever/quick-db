@@ -7,11 +7,14 @@ import { detectKind, SQLITE_EXTS } from './detect.js';
 import { listTables } from './db.js';
 import { ensureDataDirs } from './paths.js';
 import { importCsv } from './importer/csv.js';
+import { importJson } from './importer/json.js';
 import { sanitizeTableName, uniqueTableName } from './importer/common.js';
 
 const IMPORTERS = {
   csv: (options) => importCsv({ ...options, delimiter: ',' }),
   tsv: (options) => importCsv({ ...options, delimiter: '\t' }),
+  json: (options) => importJson({ ...options, ndjson: false }),
+  jsonl: (options) => importJson({ ...options, ndjson: true }),
 };
 
 function newId() {
