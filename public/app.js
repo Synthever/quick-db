@@ -1,6 +1,7 @@
 import { api, initToken } from './api.js';
 import { icon } from './icons.js';
 import { renderGrid } from './grid.js';
+import { initConsole } from './console.js';
 import { KEYS, getStored, setStored } from './store.js';
 
 const $ = (id) => document.getElementById(id);
@@ -283,12 +284,21 @@ async function refreshDbs(preferredId = state.currentDbId) {
   clearGrid();
 }
 
+function syncStoredLists() {
+  const saved = getStored(KEYS.saved, []);
+  state.saved = Array.isArray(saved) ? saved : [];
+  const history = getStored(KEYS.history, []);
+  state.history = Array.isArray(history) ? history : [];
+  renderSidebar();
+}
+
 async function selectDb(id) {
   state.currentDbId = id;
   state.currentTable = null;
   state.selected.clear();
   state.rows = null;
   updateHeader();
+  if (consoleApi) consoleApi.refresh();
   await loadTables();
 }
 
@@ -945,6 +955,16 @@ function wire() {
     consoleApi.focus();
   });
 
+  $('saved-add').addEventListener('click', () => {
+    if (consoleApi) consoleApi.save();
+  });
+  $('history-clear').addEventListener('click', () => {
+    if (state.history.length === 0) return;
+    if (!confirm('Clear the query history?')) return;
+    setStored(KEYS.history, []);
+    syncStoredLists();
+  });
+
   for (const name of ['browse', 'sql', 'schema', 'export']) {
     $(`tab-${name}`).addEventListener('click', () => showTab(name));
   }
@@ -1106,6 +1126,12 @@ function boot() {
   state.saved = Array.isArray(saved) ? saved : [];
   const history = getStored(KEYS.history, []);
   state.history = Array.isArray(history) ? history : [];
+  consoleApi = initConsole({
+    getDbId: () => state.currentDbId,
+    getMask: () => state.mask,
+    toast,
+    onStoreChange: syncStoredLists,
+  });
   wire();
   applyTheme(getStored(KEYS.theme, 'dark'));
   if (getStored(KEYS.sidebar, 'shown') === 'hidden') $('sidebar').classList.add('hidden');
