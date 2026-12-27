@@ -391,7 +391,7 @@ test('a working copy in the manifest is reopened after a server restart', async 
     assert.equal(tables.status, 200);
     assert.equal(tables.body[0].name, 'people');
     const rows = await second.request('GET', `/api/databases/${id}/tables/people/rows`);
-    assert.equal(rows.body.total, 2);
+    assert.equal(rows.body.total, 1);
   } finally {
     await second.close();
     rmSync(first.dataDir, { recursive: true, force: true });

@@ -61,8 +61,10 @@ export function createRegistry({ dataDir }) {
 
   function get(id) {
     const entry = entries.get(id);
-    if (!entry) throw new HttpError(404, 'DB_NOT_FOUND', 'database is not open');
-    return entry;
+    if (entry) return entry;
+    const record = loadManifest().working.find((r) => r.id === id);
+    if (record && existsSync(record.path)) return attachWorking(record);
+    throw new HttpError(404, 'DB_NOT_FOUND', 'database is not open');
   }
 
   function fileSize(path) {

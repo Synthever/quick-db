@@ -4,9 +4,10 @@ import { tmpdir } from 'node:os';
 import { DatabaseSync } from 'node:sqlite';
 import { startServer } from '../server/index.js';
 
-export async function startTestServer() {
-  const dataDir = mkdtempSync(join(tmpdir(), 'quick-db-test-'));
-  const app = await startServer({ dataDir, port: 0, token: 'test-token', openBrowser: false });
+export async function startTestServer({ dataDir, keepData = false } = {}) {
+  const ownDir = dataDir === undefined;
+  const dir = ownDir ? mkdtempSync(join(tmpdir(), 'quick-db-test-')) : dataDir;
+  const app = await startServer({ dataDir: dir, port: 0, token: 'test-token', openBrowser: false });
   const request = async (method, path, body, headers = {}) => {
     const res = await fetch(`http://127.0.0.1:${app.port}${path}`, {
       method,
@@ -17,8 +18,11 @@ export async function startTestServer() {
     return { status: res.status, body: text ? JSON.parse(text) : null };
   };
   return {
-    port: app.port, token: app.token, dataDir, url: app.url, request,
-    close: async () => { await app.close(); rmSync(dataDir, { recursive: true, force: true }); },
+    port: app.port, token: app.token, dataDir: dir, url: app.url, request,
+    close: async () => {
+      await app.close();
+      if (ownDir && !keepData) rmSync(dir, { recursive: true, force: true });
+    },
   };
 }
 
