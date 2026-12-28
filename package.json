@@ -1,0 +1,12 @@
+{
+  "name": "quick-db",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "engines": { "node": ">=26" },
+  "scripts": {
+    "start": "node server/main.js",
+    "test": "node --test \"test/**/*.test.js\""
+  },
+  "dependencies": { "csv-parse": "^5.6.0", "exceljs": "^4.4.0" }
+}

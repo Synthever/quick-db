@@ -1,0 +1,333 @@
+<!doctype html>
+<html lang="en" class="dark">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>quick-db</title>
+  <script>
+    try {
+      if (JSON.parse(localStorage.getItem('qd-theme')) === 'light') document.documentElement.classList.remove('dark');
+    } catch {}
+  </script>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <svg class="sprite" aria-hidden="true" style="display:none"><symbol id="i-database" viewBox="0 0 24 24"><ellipse cx="12" cy="5" rx="9" ry="3" /><path d="M3 5v14a9 3 0 0 0 18 0V5" /><path d="M3 12a9 3 0 0 0 18 0" /></symbol>
+    <symbol id="i-folder-open" viewBox="0 0 24 24"><path d="m6 14 1.5-2.9A2 2 0 0 1 9.24 10H20a2 2 0 0 1 1.94 2.5l-1.54 6a2 2 0 0 1-1.95 1.5H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h3.9a2 2 0 0 1 1.69.9l.81 1.2a2 2 0 0 0 1.67.9H18a2 2 0 0 1 2 2v2" /></symbol>
+    <symbol id="i-download" viewBox="0 0 24 24"><path d="M12 15V3" /><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" /><path d="m7 10 5 5 5-5" /></symbol>
+    <symbol id="i-upload" viewBox="0 0 24 24"><path d="M12 3v12" /><path d="m17 8-5-5-5 5" /><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" /></symbol>
+    <symbol id="i-x" viewBox="0 0 24 24"><path d="M18 6 6 18" /><path d="m6 6 12 12" /></symbol>
+    <symbol id="i-search" viewBox="0 0 24 24"><path d="m21 21-4.34-4.34" /><circle cx="11" cy="11" r="8" /></symbol>
+    <symbol id="i-sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4" /><path d="M12 2v2" /><path d="M12 20v2" /><path d="m4.93 4.93 1.41 1.41" /><path d="m17.66 17.66 1.41 1.41" /><path d="M2 12h2" /><path d="M20 12h2" /><path d="m6.34 17.66-1.41 1.41" /><path d="m19.07 4.93-1.41 1.41" /></symbol>
+    <symbol id="i-moon" viewBox="0 0 24 24"><path d="M20.985 12.486a9 9 0 1 1-9.473-9.472c.405-.022.617.46.402.803a6 6 0 0 0 8.268 8.268c.344-.215.825-.004.803.401" /></symbol>
+    <symbol id="i-panel-left" viewBox="0 0 24 24"><rect width="18" height="18" x="3" y="3" rx="2" /><path d="M9 3v18" /></symbol>
+    <symbol id="i-hard-drive" viewBox="0 0 24 24"><path d="M10 16h.01" /><path d="M2.212 11.577a2 2 0 0 0-.212.896V18a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-5.527a2 2 0 0 0-.212-.896L18.55 5.11A2 2 0 0 0 16.76 4H7.24a2 2 0 0 0-1.79 1.11z" /><path d="M21.946 12.013H2.054" /><path d="M6 16h.01" /></symbol>
+    <symbol id="i-plus" viewBox="0 0 24 24"><path d="M5 12h14" /><path d="M12 5v14" /></symbol>
+    <symbol id="i-table-2" viewBox="0 0 24 24"><path d="M3 9h18" /><path d="M9 3v18" /><rect x="3" y="3" width="18" height="18" rx="2" /></symbol>
+    <symbol id="i-table" viewBox="0 0 24 24"><path d="M12 3v18" /><rect width="18" height="18" x="3" y="3" rx="2" /><path d="M3 9h18" /><path d="M3 15h18" /></symbol>
+    <symbol id="i-terminal" viewBox="0 0 24 24"><path d="M12 19h8" /><path d="m4 17 6-6-6-6" /></symbol>
+    <symbol id="i-git-branch" viewBox="0 0 24 24"><path d="M15 6a9 9 0 0 0-9 9V3" /><circle cx="18" cy="6" r="3" /><circle cx="6" cy="18" r="3" /></symbol>
+    <symbol id="i-filter" viewBox="0 0 24 24"><path d="M10 20a1 1 0 0 0 .553.895l2 1A1 1 0 0 0 14 21v-7a2 2 0 0 1 .517-1.341L21.74 4.67A1 1 0 0 0 21 3H3a1 1 0 0 0-.742 1.67l7.225 7.989A2 2 0 0 1 10 14z" /></symbol>
+    <symbol id="i-refresh-cw" viewBox="0 0 24 24"><path d="M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8" /><path d="M21 3v5h-5" /><path d="M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16" /><path d="M8 16H3v5" /></symbol>
+    <symbol id="i-trash-2" viewBox="0 0 24 24"><path d="M10 11v6" /><path d="M14 11v6" /><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6" /><path d="M3 6h18" /><path d="M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2" /></symbol>
+    <symbol id="i-chevron-down" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6" /></symbol>
+    <symbol id="i-chevron-up" viewBox="0 0 24 24"><path d="m18 15-6-6-6 6" /></symbol>
+    <symbol id="i-chevron-left" viewBox="0 0 24 24"><path d="m15 18-6-6 6-6" /></symbol>
+    <symbol id="i-chevron-right" viewBox="0 0 24 24"><path d="m9 18 6-6-6-6" /></symbol>
+    <symbol id="i-columns-3" viewBox="0 0 24 24"><rect width="18" height="18" x="3" y="3" rx="2" /><path d="M9 3v18" /><path d="M15 3v18" /></symbol>
+    <symbol id="i-eye" viewBox="0 0 24 24"><path d="M2.062 12.348a1 1 0 0 1 0-.696 10.75 10.75 0 0 1 19.876 0 1 1 0 0 1 0 .696 10.75 10.75 0 0 1-19.876 0" /><circle cx="12" cy="12" r="3" /></symbol>
+    <symbol id="i-eye-off" viewBox="0 0 24 24"><path d="M10.733 5.076a10.744 10.744 0 0 1 11.205 6.575 1 1 0 0 1 0 .696 10.8 10.8 0 0 1-1.444 2.49" /><path d="M14.084 14.158a3 3 0 0 1-4.242-4.242" /><path d="M17.479 17.499a10.75 10.75 0 0 1-15.417-5.151 1 1 0 0 1 0-.696 10.75 10.75 0 0 1 4.446-5.143" /><path d="m2 2 20 20" /></symbol>
+    <symbol id="i-play" viewBox="0 0 24 24"><path d="M5 5a2 2 0 0 1 3.008-1.728l11.997 6.998a2 2 0 0 1 .003 3.458l-12 7A2 2 0 0 1 5 19z" /></symbol>
+    <symbol id="i-align-left" viewBox="0 0 24 24"><path d="M21 5H3" /><path d="M15 12H3" /><path d="M17 19H3" /></symbol>
+    <symbol id="i-trash" viewBox="0 0 24 24"><path d="M10 11v6" /><path d="M14 11v6" /><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6" /><path d="M3 6h18" /><path d="M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2" /></symbol>
+    <symbol id="i-bookmark" viewBox="0 0 24 24"><path d="M17 3a2 2 0 0 1 2 2v15a1 1 0 0 1-1.496.868l-4.512-2.578a2 2 0 0 0-1.984 0l-4.512 2.578A1 1 0 0 1 5 20V5a2 2 0 0 1 2-2z" /></symbol>
+    <symbol id="i-history" viewBox="0 0 24 24"><path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8" /><path d="M3 3v5h5" /><path d="M12 7v5l4 2" /></symbol>
+    <symbol id="i-settings" viewBox="0 0 24 24"><path d="M9.671 4.136a2.34 2.34 0 0 1 4.659 0 2.34 2.34 0 0 0 3.319 1.915 2.34 2.34 0 0 1 2.33 4.033 2.34 2.34 0 0 0 0 3.831 2.34 2.34 0 0 1-2.33 4.033 2.34 2.34 0 0 0-3.319 1.915 2.34 2.34 0 0 1-4.659 0 2.34 2.34 0 0 0-3.32-1.915 2.34 2.34 0 0 1-2.33-4.033 2.34 2.34 0 0 0 0-3.831A2.34 2.34 0 0 1 6.35 6.051a2.34 2.34 0 0 0 3.319-1.915" /><circle cx="12" cy="12" r="3" /></symbol>
+    <symbol id="i-copy" viewBox="0 0 24 24"><rect width="14" height="14" x="8" y="8" rx="2" ry="2" /><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2" /></symbol>
+    <symbol id="i-check" viewBox="0 0 24 24"><path d="M20 6 9 17l-5-5" /></symbol>
+    <symbol id="i-file-spreadsheet" viewBox="0 0 24 24"><path d="M6 22a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h8a2.4 2.4 0 0 1 1.704.706l3.588 3.588A2.4 2.4 0 0 1 20 8v12a2 2 0 0 1-2 2z" /><path d="M14 2v5a1 1 0 0 0 1 1h5" /><path d="M8 13h2" /><path d="M14 13h2" /><path d="M8 17h2" /><path d="M14 17h2" /></symbol>
+    <symbol id="i-file-json" viewBox="0 0 24 24"><path d="M6 22a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h8a2.4 2.4 0 0 1 1.704.706l3.588 3.588A2.4 2.4 0 0 1 20 8v12a2 2 0 0 1-2 2z" /><path d="M14 2v5a1 1 0 0 0 1 1h5" /><path d="M10 12a1 1 0 0 0-1 1v1a1 1 0 0 1-1 1 1 1 0 0 1 1 1v1a1 1 0 0 0 1 1" /><path d="M14 18a1 1 0 0 0 1-1v-1a1 1 0 0 1 1-1 1 1 0 0 1-1-1v-1a1 1 0 0 0-1-1" /></symbol>
+    <symbol id="i-file-code" viewBox="0 0 24 24"><path d="M6 22a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h8a2.4 2.4 0 0 1 1.704.706l3.588 3.588A2.4 2.4 0 0 1 20 8v12a2 2 0 0 1-2 2z" /><path d="M14 2v5a1 1 0 0 0 1 1h5" /><path d="M10 12.5 8 15l2 2.5" /><path d="m14 12.5 2 2.5-2 2.5" /></symbol>
+    <symbol id="i-arrow-up-down" viewBox="0 0 24 24"><path d="m21 16-4 4-4-4" /><path d="M17 20V4" /><path d="m3 8 4-4 4 4" /><path d="M7 4v16" /></symbol>
+    <symbol id="i-arrow-up" viewBox="0 0 24 24"><path d="m5 12 7-7 7 7" /><path d="M12 19V5" /></symbol>
+    <symbol id="i-arrow-down" viewBox="0 0 24 24"><path d="M12 5v14" /><path d="m19 12-7 7-7-7" /></symbol>
+    <symbol id="i-plus-circle" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10" /><path d="M8 12h8" /><path d="M12 8v8" /></symbol>
+    <symbol id="i-save" viewBox="0 0 24 24"><path d="M15.2 3a2 2 0 0 1 1.4.6l3.8 3.8a2 2 0 0 1 .6 1.4V19a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2z" /><path d="M17 21v-7a1 1 0 0 0-1-1H8a1 1 0 0 0-1 1v7" /><path d="M7 3v4a1 1 0 0 0 1 1h7" /></symbol>
+    <symbol id="i-circle" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10" /></symbol></svg>
+
+  <header class="app-header">
+    <div class="header-left">
+      <div class="brand">
+        <span class="brand-logo"><svg class="icon"><use href="#i-database"></use></svg></span>
+        <span class="brand-name">quick-db</span>
+      </div>
+      <span class="divider"></span>
+      <div class="breadcrumb">
+        <span id="breadcrumb-kind">sqlite</span>
+        <span class="sep">/</span>
+        <span id="breadcrumb-name" class="strong">no database</span>
+      </div>
+      <span id="conn-pill" class="pill pill-muted">
+        <span id="conn-pill-dot" class="dot"></span>
+        <span id="conn-pill-label">No database</span>
+      </span>
+    </div>
+    <div class="header-right">
+      <button id="open-btn" class="btn" title="Open a file"><svg class="icon"><use href="#i-folder-open"></use></svg> Open File</button>
+      <button id="reimport-btn" class="btn" disabled title="Re-import the working copy from its source"><svg class="icon"><use href="#i-download"></use></svg> Re-import</button>
+      <button id="close-db-btn" class="btn btn-danger" disabled title="Close the database"><svg class="icon"><use href="#i-x"></use></svg> Close</button>
+      <div class="search-box">
+        <svg class="icon"><use href="#i-search"></use></svg>
+        <input id="global-search" type="text" placeholder="Search tables, queries..." autocomplete="off" spellcheck="false">
+        <kbd>Ctrl K</kbd>
+      </div>
+      <button id="theme-toggle" class="btn-icon" title="Toggle light/dark theme"><svg class="icon" id="theme-icon"><use href="#i-sun"></use></svg></button>
+      <button id="sidebar-toggle" class="btn-icon" title="Toggle sidebar"><svg class="icon"><use href="#i-panel-left"></use></svg></button>
+    </div>
+  </header>
+
+  <div class="app-body">
+    <aside id="sidebar" class="sidebar">
+      <div class="sidebar-top">
+        <section class="side-section">
+          <div class="side-head">
+            <span class="side-title">Connections</span>
+            <button id="connections-add" class="btn-ghost" title="Open file"><svg class="icon"><use href="#i-plus"></use></svg></button>
+          </div>
+          <ul id="connections-list" class="side-list"></ul>
+        </section>
+        <section class="side-section">
+          <div class="side-head">
+            <span id="tables-count" class="side-title">Tables (0)</span>
+            <button id="tables-add" class="btn-ghost" title="Insert a CREATE TABLE template"><svg class="icon"><use href="#i-plus"></use></svg></button>
+          </div>
+          <ul id="tables-list" class="side-list"></ul>
+        </section>
+      </div>
+      <div class="sidebar-bottom">
+        <section class="side-section">
+          <div class="side-head"><span id="views-count" class="side-title">Views (0)</span></div>
+          <ul id="views-list" class="side-list"></ul>
+        </section>
+        <section class="side-section">
+          <div class="side-head">
+            <span id="saved-count" class="side-title">Saved Queries (0)</span>
+            <button id="saved-add" class="btn-ghost" title="Save the current query"><svg class="icon"><use href="#i-plus"></use></svg></button>
+          </div>
+          <ul id="saved-list" class="side-list"></ul>
+        </section>
+        <section class="side-section">
+          <div class="side-head">
+            <span class="side-title">History</span>
+            <button id="history-clear" class="btn-ghost" title="Clear history"><svg class="icon"><use href="#i-trash"></use></svg></button>
+          </div>
+          <ul id="history-list" class="side-list"></ul>
+        </section>
+        <button id="settings-btn" class="side-action"><svg class="icon"><use href="#i-settings"></use></svg> Settings</button>
+      </div>
+    </aside>
+
+    <main class="workspace">
+      <div class="tabbar">
+        <div class="tabs" role="tablist">
+          <button id="tab-browse" class="tab active"><svg class="icon"><use href="#i-table"></use></svg> Browse Data</button>
+          <button id="tab-sql" class="tab"><svg class="icon"><use href="#i-terminal"></use></svg> SQL Query</button>
+          <button id="tab-schema" class="tab"><svg class="icon"><use href="#i-git-branch"></use></svg> Schema &amp; Indexes</button>
+          <button id="tab-export" class="tab"><svg class="icon"><use href="#i-upload"></use></svg> Export / Import</button>
+        </div>
+        <div class="tab-meta">
+          <span>Table: <strong id="tab-table-name">—</strong></span>
+          <span class="sep">•</span>
+          <span id="tab-total-rows">0 total rows</span>
+        </div>
+      </div>
+
+      <div class="view-area">
+        <section id="view-browse" class="view">
+          <div class="toolbar">
+            <div class="filter-box">
+              <svg class="icon"><use href="#i-filter"></use></svg>
+              <input id="where-input" type="text" placeholder="WHERE (optional) — e.g. name LIKE '%zul%'" autocomplete="off" spellcheck="false">
+              <button id="where-clear" class="in-field" title="Clear filter" hidden><svg class="icon"><use href="#i-x"></use></svg></button>
+            </div>
+            <div class="toolbar-actions">
+              <button id="refresh-btn" class="btn"><svg class="icon"><use href="#i-refresh-cw"></use></svg> Refresh</button>
+              <button id="add-row-btn" class="btn btn-primary"><svg class="icon"><use href="#i-plus"></use></svg> Add Row</button>
+              <button id="delete-selected-btn" class="btn" disabled><svg class="icon"><use href="#i-trash-2"></use></svg> <span id="delete-selected-label">Delete Selected</span></button>
+              <div class="menu-wrap">
+                <button id="export-menu-btn" class="btn"><svg class="icon"><use href="#i-download"></use></svg> Export <svg class="icon"><use href="#i-chevron-down"></use></svg></button>
+                <div id="export-menu" class="menu" hidden>
+                  <button data-format="csv"><svg class="icon ok"><use href="#i-file-spreadsheet"></use></svg> Export as CSV</button>
+                  <button data-format="json"><svg class="icon warn"><use href="#i-file-json"></use></svg> Export as JSON</button>
+                </div>
+              </div>
+              <div class="menu-wrap">
+                <button id="columns-menu-btn" class="btn"><svg class="icon"><use href="#i-columns-3"></use></svg> <span id="columns-label">Columns</span></button>
+                <div id="columns-menu" class="menu menu-pad" hidden></div>
+              </div>
+              <button id="mask-toggle" class="btn btn-mask" title="Mask / unmask sensitive columns">
+                <svg class="icon"><use id="mask-icon-use" href="#i-eye-off"></use></svg>
+                <span id="mask-label">Masked</span>
+              </button>
+            </div>
+          </div>
+          <div class="toolbar sub-toolbar">
+            <button id="add-filter-btn" class="btn btn-sm">Add Filter <svg class="icon"><use href="#i-plus"></use></svg></button>
+            <div class="pager">
+              <span id="pagination-info">Showing 0–0 of 0</span>
+              <button id="page-prev" class="btn btn-sm" title="Previous page"><svg class="icon"><use href="#i-chevron-left"></use></svg></button>
+              <span id="page-indicator" class="page-indicator">0 of 0</span>
+              <button id="page-next" class="btn btn-sm" title="Next page"><svg class="icon"><use href="#i-chevron-right"></use></svg></button>
+            </div>
+          </div>
+          <div id="grid-wrap" class="grid-card"></div>
+        </section>
+
+        <section id="view-schema" class="view" hidden>
+          <div class="view-head">
+            <div>
+              <h2 id="schema-title" class="view-title">Schema</h2>
+              <p class="view-sub">Columns, data types, indexes and the SQLite DDL definition.</p>
+            </div>
+            <button id="schema-copy-btn" class="btn"><svg class="icon"><use href="#i-copy"></use></svg> Copy DDL</button>
+          </div>
+          <div class="card">
+            <table class="schema-table">
+              <thead>
+                <tr><th>#</th><th>Column Name</th><th>Data Type</th><th>Nullable</th><th>Default</th></tr>
+              </thead>
+              <tbody id="schema-cols-body" class="mono"></tbody>
+            </table>
+          </div>
+          <div id="schema-indexes-wrap" class="card" hidden>
+            <h3 class="card-title">Indexes</h3>
+            <ul id="schema-indexes-list" class="plain-list mono"></ul>
+          </div>
+          <div id="schema-triggers-wrap" class="card" hidden>
+            <h3 class="card-title">Triggers</h3>
+            <ul id="schema-triggers-list" class="plain-list mono"></ul>
+          </div>
+          <div id="schema-ddl-wrap">
+            <h3 class="card-title upper">DDL Statement</h3>
+            <pre id="schema-ddl" class="ddl mono"></pre>
+          </div>
+        </section>
+
+        <section id="view-export" class="view" hidden>
+          <div class="view-head">
+            <div>
+              <h2 class="view-title">Export &amp; Import Data</h2>
+              <p class="view-sub">Download the current table or whole database, or import a file into a working copy.</p>
+            </div>
+          </div>
+          <div class="export-grid">
+            <div class="export-card">
+              <span class="export-icon ok"><svg class="icon"><use href="#i-file-spreadsheet"></use></svg></span>
+              <h3>CSV Format</h3>
+              <p>For Microsoft Excel, Google Sheets and quick analysis.</p>
+              <button id="export-csv" class="btn btn-ok">Download .csv</button>
+            </div>
+            <div class="export-card">
+              <span class="export-icon warn"><svg class="icon"><use href="#i-file-json"></use></svg></span>
+              <h3>JSON Format</h3>
+              <p>For API integration and modern web apps.</p>
+              <button id="export-json" class="btn btn-warn">Download .json</button>
+            </div>
+            <div class="export-card">
+              <span class="export-icon accent"><svg class="icon"><use href="#i-file-code"></use></svg></span>
+              <h3>SQL Dump</h3>
+              <p>CREATE TABLE and INSERT statements for backup.</p>
+              <button id="export-sql" class="btn">Download .sql</button>
+            </div>
+            <div class="export-card">
+              <span class="export-icon accent"><svg class="icon"><use href="#i-database"></use></svg></span>
+              <h3>SQLite Snapshot</h3>
+              <p>A full copy of the open database made with VACUUM INTO.</p>
+              <button id="export-sqlite" class="btn">Download .sqlite</button>
+            </div>
+            <div class="export-card">
+              <span class="export-icon accent"><svg class="icon"><use href="#i-upload"></use></svg></span>
+              <h3>Import File</h3>
+              <p>Open a SQLite file in place, or import SQL, CSV, TSV, JSON, JSONL or XLSX into a working copy.</p>
+              <button id="export-import-btn" class="btn">Import file</button>
+            </div>
+          </div>
+        </section>
+      </div>
+
+      <section id="sql-console" class="console">
+        <div id="console-resize" class="resize-handle"><span></span></div>
+        <div class="console-head">
+          <div class="console-left">
+            <span class="console-title"><svg class="icon accent"><use href="#i-terminal"></use></svg> SQL Console</span>
+            <span id="console-pill" class="pill">No database</span>
+          </div>
+          <div class="console-actions">
+            <button id="console-run" class="btn btn-primary"><svg class="icon"><use href="#i-play"></use></svg> Run</button>
+            <button id="console-format" class="btn btn-sm"><svg class="icon"><use href="#i-align-left"></use></svg> Format</button>
+            <button id="console-clear" class="btn btn-sm"><svg class="icon"><use href="#i-trash"></use></svg> Clear</button>
+            <button id="console-save" class="btn btn-sm"><svg class="icon"><use href="#i-bookmark"></use></svg> Save</button>
+            <button id="console-collapse" class="btn-icon" title="Collapse / expand console"><svg class="icon"><use id="console-collapse-icon" href="#i-chevron-down"></use></svg></button>
+          </div>
+        </div>
+        <div id="console-body" class="console-body">
+          <textarea id="sql-editor" spellcheck="false" placeholder="Write your SQL query here... (Press Ctrl+Enter to run)"></textarea>
+          <div id="sql-status" class="status status-idle"><svg class="icon"><use href="#i-check"></use></svg><span id="sql-status-text">Ready.</span></div>
+          <div id="sql-result" class="result-area"></div>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <div id="open-modal" class="modal" hidden>
+    <div class="modal-box modal-wide">
+      <div class="modal-row">
+        <input id="path-input" spellcheck="false" autocomplete="off">
+        <button id="up-btn" class="btn btn-sm">Up</button>
+        <button id="open-confirm" class="btn btn-primary btn-sm">Open</button>
+        <button id="open-cancel" class="btn btn-sm">Cancel</button>
+      </div>
+      <ul id="dir-list" class="dir-list"></ul>
+    </div>
+  </div>
+
+  <div id="add-row-modal" class="modal" hidden>
+    <div class="modal-box modal-narrow">
+      <div class="modal-head">
+        <h3 id="add-row-title">Add New Row</h3>
+        <button id="add-row-close" class="btn-icon" title="Close"><svg class="icon"><use href="#i-x"></use></svg></button>
+      </div>
+      <form id="add-row-form" class="modal-body">
+        <div id="add-row-fields" class="fields"></div>
+        <div class="modal-actions">
+          <button id="add-row-cancel" type="button" class="btn">Cancel</button>
+          <button id="add-row-submit" type="submit" class="btn btn-primary">Insert Row</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <div id="settings-modal" class="modal" hidden>
+    <div class="modal-box modal-narrow">
+      <div class="modal-head">
+        <h3>Settings</h3>
+        <button id="settings-close" class="btn-icon" title="Close"><svg class="icon"><use href="#i-x"></use></svg></button>
+      </div>
+      <div class="modal-body">
+        <label class="field-row"><span>Theme</span>
+          <select id="settings-theme"><option value="dark">Dark</option><option value="light">Light</option></select>
+        </label>
+        <label class="field-row"><span>Rows per page</span>
+          <select id="settings-page-size"><option value="100">100</option><option value="200">200</option><option value="500">500</option></select>
+        </label>
+        <label class="field-row"><span>Mask sensitive columns by default</span>
+          <input id="settings-mask-default" type="checkbox">
+        </label>
+      </div>
+    </div>
+  </div>
+
+  <div id="toast-container" class="toast-container"></div>
+  <script type="module" src="app.js"></script>
+</body>
+</html>
